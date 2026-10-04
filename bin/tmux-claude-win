@@ -59,7 +59,7 @@ export -f list
 rows=$(list all)
 n=$(awk -F'\t' -v c="$cur" '$1==c {print NR; exit}' <<<"$rows")
 start=(); [ "${n:-1}" -gt 1 ] && start=(--sync --bind "start:pos($n)")   # cursor on the current window
-sel=$(fzf <<<"$rows" --ansi "${start[@]}" --delimiter='\t' --with-nth=2 --layout=reverse --no-sort --tiebreak=index \
+sel=$(fzf <<<"$rows" --ansi --color=gutter:-1 "${start[@]}" --delimiter='\t' --with-nth=2 --layout=reverse --no-sort --tiebreak=index \
         --prompt='window> ' --header='alt-n needs you  alt-b busy  alt-i idle  alt-d draft  alt-a all  ctrl-x kill  ctrl-n new' \
         --preview "$self --preview {1}" --preview-window=down:33%:nowrap \
         --bind "alt-n:change-prompt(needs you> )+reload(bash -c 'list ask')" \

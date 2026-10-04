@@ -18,7 +18,7 @@ for p in $(tmux list-panes -a -F '#{session_name}:#{window_index}'); do
   tmux capture-pane -p -J -t "$p" -S "-$LINES" > "$tmp/$p"
 done
 cd "$tmp" || exit 1
-sel=$(: | fzf --disabled --ansi --layout=reverse --prompt='grep> ' --delimiter="$TAB" --print-query \
+sel=$(: | fzf --disabled --ansi --color=gutter:-1 --layout=reverse --prompt='grep> ' --delimiter="$TAB" --print-query \
   --bind "change:reload:[ -n {q} ] && rg -S -n --no-heading --color=always --field-match-separator '$TAB' --max-columns=300 --max-columns-preview -- {q} * 2>/dev/null || true" \
   --preview "$self --preview {1} {2} {q}" \
   --preview-window=down:45%:wrap) || exit 0

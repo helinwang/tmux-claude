@@ -28,6 +28,6 @@ if [ "$(opt @tmux_claude_status off)" = on ]; then
   tmux set -g window-status-current-format '#[bold]#I:#{=14:window_name}#{?window_flags,#{window_flags}, }#[default]'
   tmux set -g window-status-current-style reverse
   tmux set -g status-right-length 60
-  tmux set -g status-right "#($dir/bin/tmux-claude-state --set --counts) %H:%M"
+  tmux set -g status-right "#($dir/bin/tmux-claude-state --set --counts)"
 fi
 exit 0

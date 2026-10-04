@@ -17,7 +17,8 @@ Everything except the busy/idle detection is plain tmux and works for any window
 - **Window names = Claude's task title.** Claude Code writes the task summary into the pane title;
   tmux-claude makes the window name follow it, so the status bar and every native tmux picker show
   "Fix flaky upload test" instead of `claude`.
-- **Optional status bar**: windows that need you red, busy yellow, drafts magenta, counts on the right.
+- **Optional status bar**: windows that need you red, busy yellow, drafts magenta. Right side shows
+  per-state counts: `◐` needs you (red), `●` busy (yellow), `✎` unsent draft (magenta), `○` idle.
 
 ![window picker](demo/picker.png)
 
