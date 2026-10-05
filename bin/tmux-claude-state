@@ -2,7 +2,8 @@
 # Classify every window by what its Claude Code pane is doing.
 #   ask   = waiting on you: permission prompt, question menu, plan approval
 #   busy  = running (footer shows "esc to interrupt" / "ctrl+c to interrupt"),
-#           or turn ended with a background agent/task still running ("Waiting for N background agent", "◯" task rows)
+#           or turn ended with a background agent/shell/monitor still running ("Waiting for N background agent",
+#           "◯" task rows, "N shells, 1 monitor · ↓ to manage" in the footer, "N shells still running")
 #   draft = idle, prompt has unsent text
 #   idle  = at prompt
 #   saved = restored placeholder, Enter resumes (tmux-claude-resume)
@@ -29,7 +30,7 @@ out=$(tmux "${cap[@]::${#cap[@]}-1}" 2>/dev/null | awk -v set_opt=$set_opt -v co
       if (L[i] ~ /⏸ tmux-claude: Enter to resume/) { st = "saved"; break }
       if (L[i] ~ /Esc to cancel|Enter to (select|confirm|submit)|\[[yY]\/[nN]\]|Do you want to/) { st = "ask"; break }
       if (L[i] ~ /(esc|ctrl\+c) to interrupt/) st = "busy"
-      if (L[i] ~ /Waiting for [0-9]+ background agent/ || L[i] ~ /^[[:space:]]*◯ /) st = "busy"   # turn ended, but a background agent/task will wake it
+      if (L[i] ~ /Waiting for [0-9]+ background agent|↓ to manage|· [0-9]+ (shell|monitor|agent)s? still running/ || L[i] ~ /^[[:space:]]*◯ /) st = "busy"   # turn ended, but a background agent/shell/monitor will wake it
       if (L[i] ~ /^❯/) last = L[i]
       if (st == "other" && (L[i] ~ /^❯/ || L[i] ~ /shift\+tab/)) st = "idle"
     }

@@ -33,8 +33,8 @@ fi
 
 if [ "$(opt @tmux_claude_status off)" = on ]; then
   tmux set -g window-status-format '#{?#{==:#{@state},ask},#[fg=white#,bg=red],}#{?#{==:#{@state},busy},#[fg=black#,bg=yellow],}#{?#{==:#{@state},draft},#[fg=white#,bg=magenta],}#I:#{=14:window_name}#{?window_flags,#{window_flags}, }#[default]'
-  tmux set -g window-status-current-format '#[bold]#I:#{=14:window_name}#{?window_flags,#{window_flags}, }#[default]'
-  tmux set -g window-status-current-style reverse
+  tmux set -g window-status-current-format '#{?#{==:#{@state},ask},#[fg=white#,bg=red],#{?#{==:#{@state},busy},#[fg=black#,bg=yellow],#{?#{==:#{@state},draft},#[fg=white#,bg=magenta],#[reverse]}}}#[bold]#I:#{=14:window_name}#{?window_flags,#{window_flags}, }#[default]'   # same colors as other windows so the counts add up; bold + reverse-when-plain marks it current
+  tmux set -g window-status-current-style default
   tmux set -g status-right-length 60
   tmux set -g status-right "#($dir/bin/tmux-claude-state --set --counts${persist:+$persist >/dev/null})"   # status refresh doubles as periodic snapshot
 fi

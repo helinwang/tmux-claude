@@ -130,9 +130,10 @@ Nothing exotic. `display-popup -E` runs a script in a floating pane; fzf draws t
 
 - **State** (`bin/tmux-claude-state`): reads the last few lines of each pane. A permission prompt,
   question menu, or `[y/n]` means it needs you; `esc to interrupt` in the footer, `Waiting for N background
-  agents`, or a `◯` row in the task list under the footer means busy; a `❯` prompt with text after it means
-  an unsent draft; a bare prompt means idle. Stored in the window
-  option `@state` for the status bar.
+  agents`, `N shells · ↓ to manage` in the footer, `done · N shells still running`, or a `◯` row in the task list
+  under the footer means busy (a background shell, monitor or agent will wake the turn); a `❯` prompt with
+  text after it means an unsent draft; a bare prompt means idle. Stored in the window
+  option `@state` for the status bar. Counts on the right cover every session, not just the one on screen.
 - **Last visited**: a `pane-focus-in` hook stamps an epoch into `@visited` on every window you land in.
   The picker sorts by it; `prefix b` takes the second entry.
 - **Grep**: dumps every pane's scrollback to a temp dir, then re-runs `rg` on each keystroke
