@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# Snapshot named sessions so they survive a reboot or a dead tmux server.
+#   save              write one file per named session (skips auto-named "0", "1", ...)
+#   restore SESSION   fill a freshly created SESSION from its snapshot (run by the session-created hook)
+#   forget SESSION    delete SESSION's snapshot
+#   ls                list snapshots
+#   install-hook      add the Claude Code SessionStart hook to ~/.claude/settings.json
+# Snapshot: $TMUX_CLAUDE_STATE_DIR/<session>.tsv (default ~/.local/state/tmux-claude), one row per window:
+#   index  name  cwd  claude_session_id  visited  argv-of-claude-process (space joined; empty = plain shell)
+# Previous snapshot kept as .bak. A snapshot is only ever written by a session of the same name, so a one-off
+# `tmux` (auto-named) or a differently named session can never overwrite it.
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+dir=${TMUX_CLAUDE_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/tmux-claude}
+TAB=$(printf '\t')
+
+save() {
+  mkdir -p "$dir" || exit 1
+  exec 9>"$dir/.lock"; flock -w 5 9 || exit 0      # hooks fire in bursts; serialize, never queue up
+  local now; now=$(date +%s)
+  # one tmux call for every window, one ps for every claude argv, one awk to join and split per session
+  { tmux list-windows -a -F "#{session_name}${TAB}#{window_index}${TAB}#{window_name}${TAB}#{pane_current_path}${TAB}#{@claude_session}${TAB}#{?@visited,#{@visited},0}${TAB}#{pane_pid}${TAB}#{session_created}${TAB}#{?@tmux_claude_restoring,1,0}"
+    echo "${TAB}PS"
+    ps -eww -o ppid= -o pid= -o comm= -o args=
+  } | awk -F'\t' -v OFS='\t' -v dir="$dir" -v now="$now" -v pid=$$ '
+    !ps && $1 == "" && $2 == "PS" { ps = 1; next }
+    !ps { rows[nr++] = $0; next }
+    { # ppid pid comm args...: keep every claude process and the parent map, join to panes in END
+      line = $0; sub(/^ +/, "", line); split(line, f, " +")
+      par[f[2] + 0] = f[1] + 0
+      if (f[3] != "claude") next
+      sub(/^[0-9]+ +[0-9]+ +[^ ]+ +/, "", line); cl[f[2] + 0] = line
+    }
+    END {
+      for (i = 0; i < nr; i++) { split(rows[i], r, "\t"); pane[r[7] + 0] = 1 }
+      for (cp in cl) {                # claude may be the pane process itself, or a child/grandchild of the pane shell
+        p = cp + 0
+        for (d = 0; d < 6 && p > 1; d++) { if (p in pane) { argv[p] = cl[cp]; break }; p = par[p] + 0 }
+      }
+      for (i = 0; i < nr; i++) {
+        split(rows[i], r, "\t"); s = r[1]
+        if (s ~ /^[0-9]+$/ || s ~ /\//) continue                      # auto-named or unsafe name
+        if (r[9] == "1" || now - r[8] < 3) { skip[s] = 1; continue }   # restoring, or just created (race with restore)
+        body[s] = body[s] r[2] OFS r[3] OFS r[4] OFS r[5] OFS r[6] OFS argv[r[7] + 0] "\n"
+        n[s]++
+      }
+      for (s in body) {
+        tmp = dir "/" s ".tsv.tmp." pid
+        printf "# tmux-claude v1 saved=%d session=%s windows=%d\n%s", now, s, n[s], body[s] > tmp
+        close(tmp)
+        print s
+      }
+    }' | while read -r s; do
+      f=$dir/$s.tsv; tmp=$f.tmp.$$
+      # compare ignoring the header timestamp; only rewrite (and rotate .bak) when a window changed
+      if [ -f "$f" ] && [ "$(tail -n +2 "$tmp")" = "$(tail -n +2 "$f")" ]; then rm -f "$tmp"; continue; fi
+      [ -f "$f" ] && mv -f "$f" "$f.bak"
+      mv -f "$tmp" "$f"
+    done
+}
+
+restore() {
+  local s=$1 f=$dir/$1.tsv rows n init
+  [[ $s =~ ^[0-9]+$ ]] && exit 0
+  [ -f "$f" ] || exit 0
+  rows=$(tail -n +2 "$f"); [ -n "$rows" ] || exit 0
+  # only fill a fresh session: exactly one window, running a shell
+  [ "$(tmux display -p -t "$s" '#{session_windows}')" = 1 ] || exit 0
+  tmux set -t "$s" @tmux_claude_restoring 1
+  init=$(tmux display -p -t "$s" '#{window_id}')
+  n=0
+  while IFS= read -r line; do          # manual split: `read` with a tab IFS collapses empty fields
+    idx=${line%%"$TAB"*}; line=${line#*"$TAB"}; name=${line%%"$TAB"*}; line=${line#*"$TAB"}
+    cwd=${line%%"$TAB"*}; line=${line#*"$TAB"}; sid=${line%%"$TAB"*}; line=${line#*"$TAB"}
+    visited=${line%%"$TAB"*}; argv=${line#*"$TAB"}
+    [ -d "$cwd" ] || cwd=$HOME
+    if [ -n "$argv" ]; then   # placeholder sets the pane title, so automatic-rename keeps the name and follows Claude later
+      tmux new-window -dk -t "$s:$idx" -c "$cwd" "$here/tmux-claude-resume" "$sid" "$name" "$argv"
+    else
+      tmux new-window -dk -t "$s:$idx" -c "$cwd" -n "$name"
+    fi || continue
+    tmux set -w -t "$s:$idx" @visited "$visited" \; set -w -t "$s:$idx" @state saved
+    [ -n "$sid" ] && tmux set -p -t "$s:$idx" @claude_session "$sid"
+    n=$((n + 1))
+  done <<<"$rows"
+  # the placeholder window new-session made, if the snapshot did not replace it
+  tmux kill-window -t "$init" 2>/dev/null
+  tmux set -u -t "$s" @tmux_claude_restoring
+  tmux display -t "$s" "tmux-claude: restored $n windows into $s from $(sed -n '1s/.*saved=\([0-9]*\).*/\1/p' "$f" | xargs -I{} date -d @{} '+%Y-%m-%d %H:%M' 2>/dev/null)  (Enter in a window resumes its Claude)"
+}
+
+ls_snap() {
+  for f in "$dir"/*.tsv; do
+    [ -f "$f" ] || { echo "no snapshots in $dir"; return; }
+    sed -n '1s/^# tmux-claude v1 saved=\([0-9]*\) session=\(.*\) windows=\(.*\)$/\2\t\3 windows\t\1/p' "$f" \
+      | while IFS=$TAB read -r s w t; do printf '%-20s %-12s %s\n' "$s" "$w" "$(date -d @"$t" '+%Y-%m-%d %H:%M' 2>/dev/null || echo "$t")"; done
+  done
+}
+
+install_hook() {
+  local settings=${CLAUDE_SETTINGS:-$HOME/.claude/settings.json} hook=$here/tmux-claude-hook
+  command -v python3 >/dev/null || { echo "python3 needed to edit $settings; add this SessionStart hook by hand: $hook" >&2; exit 1; }
+  python3 - "$settings" "$hook" <<'EOF'
+import json, os, sys
+path, cmd = sys.argv[1], sys.argv[2]
+cfg = json.load(open(path)) if os.path.exists(path) else {}
+entries = cfg.setdefault("hooks", {}).setdefault("SessionStart", [])
+for e in entries:
+    if any(h.get("command") == cmd for h in e.get("hooks", [])):
+        print(f"already installed in {path}"); sys.exit(0)
+entries.append({"hooks": [{"type": "command", "command": cmd}]})
+os.makedirs(os.path.dirname(path), exist_ok=True)
+tmp = path + ".tmp"
+json.dump(cfg, open(tmp, "w"), indent=2); open(tmp, "a").write("\n")
+os.replace(tmp, path)
+print(f"installed SessionStart hook in {path}: {cmd}")
+print("takes effect for Claude sessions started from now on (running ones: /clear or restart)")
+EOF
+}
+
+case $1 in
+  save) save;;
+  restore) [ -n "$2" ] || { echo "usage: $0 restore SESSION" >&2; exit 2; }; restore "$2";;
+  forget) [ -n "$2" ] || { echo "usage: $0 forget SESSION" >&2; exit 2; }; rm -f "$dir/$2.tsv" "$dir/$2.tsv.bak"; echo "forgot $2";;
+  ls) ls_snap;;
+  install-hook) install_hook;;
+  *) sed -n '2,8p' "$0" >&2; exit 2;;
+esac

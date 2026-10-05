@@ -9,6 +9,7 @@
 #   @tmux_claude_key_tree  W    native choose-tree without duplicated title
 #   @tmux_claude_rename    on   window name = Claude Code task title
 #   @tmux_claude_status    off  color status-bar windows by state (red needs you, yellow busy, magenta draft), counts on the right
+#   @tmux_claude_persist   off  snapshot named sessions; `tmux new -As NAME` after a reboot restores NAME (see README)
 dir=$(cd "$(dirname "$0")" && pwd)
 opt() { local v; v=$(tmux show -gqv "$1"); printf '%s' "${v:-$2}"; }
 
@@ -19,7 +20,14 @@ tmux bind "$(opt @tmux_claude_key_tree W)" choose-tree -Zw -F '#{?pane_format,#{
 
 # last-visited stamp, used for picker order and the back key
 tmux set -g focus-events on
-tmux set-hook -g pane-focus-in 'run-shell -b "tmux set -w -t #{window_id} @visited $(date +%s)"'
+persist=$([ "$(opt @tmux_claude_persist off)" = on ] && echo "; $dir/bin/tmux-claude-persist save")
+tmux set-hook -g pane-focus-in "run-shell -b \"tmux set -w -t #{window_id} @visited \$(date +%s)$persist\""
+if [ -n "$persist" ]; then
+  for h in window-renamed window-linked window-unlinked session-renamed client-detached; do
+    tmux set-hook -g $h "run-shell -b '$dir/bin/tmux-claude-persist save'"
+  done
+  tmux set-hook -g session-created "run-shell -b '$dir/bin/tmux-claude-persist restore #{hook_session_name}'"
+fi
 
 [ "$(opt @tmux_claude_rename on)" = on ] && tmux set -gw automatic-rename-format '#{?pane_title,#{s/^✳ //:pane_title},#{pane_current_command}}'
 
@@ -28,6 +36,6 @@ if [ "$(opt @tmux_claude_status off)" = on ]; then
   tmux set -g window-status-current-format '#[bold]#I:#{=14:window_name}#{?window_flags,#{window_flags}, }#[default]'
   tmux set -g window-status-current-style reverse
   tmux set -g status-right-length 60
-  tmux set -g status-right "#($dir/bin/tmux-claude-state --set --counts)"
+  tmux set -g status-right "#($dir/bin/tmux-claude-state --set --counts${persist:+$persist >/dev/null})"   # status refresh doubles as periodic snapshot
 fi
 exit 0

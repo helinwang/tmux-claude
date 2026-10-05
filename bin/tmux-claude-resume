@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Placeholder a restored window runs instead of Claude: costs nothing until you press Enter.
+# usage: tmux-claude-resume SESSION_ID NAME ARGV   (ARGV = original command line, space separated)
+# Enter: exec ARGV with any -c/--continue/-r/--resume/--session-id replaced by --resume SESSION_ID
+#        (no SESSION_ID: `--resume` alone, which opens Claude's own session picker).  q: close window.
+sid=$1 name=$2 argv=$3
+printf '\033]2;%s\007' "$name"            # pane title, so the window keeps its name
+printf '\n  \033[1m%s\033[0m\n\n  ⏸ tmux-claude: Enter to resume%s, q to close\n' "$name" "${sid:+ session ${sid:0:8}}"
+while :; do
+  IFS= read -rsn1 k || exit 0
+  case $k in q|Q) exit 0;; '') break;; esac
+done
+set -f; cmd=(); skip=0
+for a in $argv; do
+  if [ $skip = 1 ]; then skip=0; case $a in -*) ;; *) continue;; esac; fi
+  case $a in
+    -c|--continue) continue;;
+    -r|--resume|--session-id) skip=1; continue;;
+    --resume=*|--session-id=*) continue;;
+  esac
+  cmd+=("$a")
+done
+set +f
+[ ${#cmd[@]} -gt 0 ] || cmd=(claude)
+printf '\033]2;\007\033[2J\033[H'      # clear, so the ⏸ marker is not misread as still waiting
+exec "${cmd[@]}" --resume ${sid:+"$sid"}

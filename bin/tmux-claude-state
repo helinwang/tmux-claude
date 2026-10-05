@@ -4,6 +4,7 @@
 #   busy  = running (footer shows "esc to interrupt" / "ctrl+c to interrupt")
 #   draft = idle, prompt has unsent text
 #   idle  = at prompt
+#   saved = restored placeholder, Enter resumes (tmux-claude-resume)
 #   other = not a Claude pane
 # usage: tmux-claude-state [--set] [--counts]
 #   prints "session:idx<TAB>state" per window (unless --counts)
@@ -24,6 +25,7 @@ out=$(tmux "${cap[@]::${#cap[@]}-1}" 2>/dev/null | awk -v set_opt=$set_opt -v co
     lo = n - 12; if (lo < 0) lo = 0
     st = "other"; last = ""
     for (i = lo; i < n; i++) {
+      if (L[i] ~ /⏸ tmux-claude: Enter to resume/) { st = "saved"; break }
       if (L[i] ~ /Esc to cancel|Enter to (select|confirm|submit)|\[[yY]\/[nN]\]|Do you want to/) { st = "ask"; break }
       if (L[i] ~ /(esc|ctrl\+c) to interrupt/) st = "busy"
       if (L[i] ~ /^❯/) last = L[i]
@@ -40,7 +42,7 @@ out=$(tmux "${cap[@]::${#cap[@]}-1}" 2>/dev/null | awk -v set_opt=$set_opt -v co
   { L[n++] = $0 }
   END {
     flush()
-    if (counts) printf "#[fg=white,bg=red] ◐%d #[default] #[fg=black,bg=yellow] ●%d #[default] #[fg=white,bg=magenta] ✎%d #[default] ○%d\n", cnt["ask"], cnt["busy"], cnt["draft"], cnt["idle"]
+    if (counts) printf "#[fg=white,bg=red] ◐%d #[default] #[fg=black,bg=yellow] ●%d #[default] #[fg=white,bg=magenta] ✎%d #[default] ○%d%s\n", cnt["ask"], cnt["busy"], cnt["draft"], cnt["idle"], cnt["saved"] ? sprintf(" ⏸%d", cnt["saved"]) : ""
     if (set_opt) print "\002" setcmd
   }')
 head=${out%%$'\n\002'*}

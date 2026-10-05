@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Claude Code SessionStart hook: remember which Claude session runs in this tmux pane, so a snapshot can
+# `claude --resume` it later. Install with `tmux-claude-persist install-hook` (adds it to ~/.claude/settings.json).
+# Reads the hook JSON on stdin ({"session_id": ...}); no jq needed.
+[ -n "$TMUX_PANE" ] || exit 0
+id=$(sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
+[ -n "$id" ] || exit 0
+tmux set -p -t "$TMUX_PANE" @claude_session "$id" 2>/dev/null || exit 0
+"$(dirname "$(readlink -f "$0")")/tmux-claude-persist" save >/dev/null 2>&1 &
+exit 0

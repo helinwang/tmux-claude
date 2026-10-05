@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ivy-style window switcher. Type to narrow, Enter to jump.
-# Rows: session:idx  state-icon  name  age.  Order: last visited first (@visited). Current window is dimmed
+# Rows: session:idx  state-icon  name  age.  ⏸ = restored placeholder (Enter in it resumes Claude).  Order: last visited first (@visited). Current window is dimmed
 # and the cursor starts on it, so Enter with no typing just closes the picker.
 # Keys: alt-n needs-you, alt-b busy, alt-i idle, alt-d draft, alt-a all, ctrl-x kill, ctrl-n new window (same dir, runs claude).
 # usage: tmux-claude-win            popup picker
@@ -20,7 +20,9 @@ fi
 if [ "$1" = --new ]; then            # $2 = window to copy the directory from
   dir=$(tmux display -p -t "$2" '#{pane_current_path}')
   id=$(tmux new-window -P -F '#{window_id}' -t "${cur%%:*}:" -c "$dir")
-  tmux send-keys -t "$id" claude Enter
+  sid=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen 2>/dev/null || python3 -c 'import uuid;print(uuid.uuid4())' 2>/dev/null)
+  if [ -n "$sid" ]; then tmux set -p -t "$id" @claude_session "$sid"; tmux send-keys -t "$id" "claude --session-id $sid" Enter
+  else tmux send-keys -t "$id" claude Enter; fi
   exec tmux switch-client "${C[@]}" -t "$id"
 fi
 
@@ -42,7 +44,7 @@ list() {   # $1 = filter: all|ask|busy|idle|draft
     BEGIN {
       while ((getline l < statef) > 0) { split(l, a, "\t"); st[a[1]] = a[2] }
       n = split(sess, sl, " "); for (i = 1; i <= n; i++) col[sl[i]] = 31 + (i % 6)
-      icon["ask"] = "\033[1;31m◐\033[0m"; icon["busy"] = "\033[33m●\033[0m"; icon["draft"] = "\033[35m✎\033[0m"; icon["idle"] = "○"; icon["other"] = " "
+      icon["ask"] = "\033[1;31m◐\033[0m"; icon["busy"] = "\033[33m●\033[0m"; icon["draft"] = "\033[35m✎\033[0m"; icon["idle"] = "○"; icon["saved"] = "⏸"; icon["other"] = " "
       nw = cols - 26; if (nw < 20) nw = 20        # name fills the width: 2 pointer + 14 target + icon + age + spaces
     }
     function age(t,  d) { d = now - t; if (d < 60) return d "s"; if (d < 3600) return int(d/60) "m"; if (d < 86400) return int(d/3600) "h"; return int(d/86400) "d" }

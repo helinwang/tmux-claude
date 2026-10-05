@@ -18,7 +18,10 @@ Everything except the busy/idle detection is plain tmux and works for any window
   tmux-claude makes the window name follow it, so the status bar and every native tmux picker show
   "Fix flaky upload test" instead of `claude`.
 - **Optional status bar**: windows that need you red, busy yellow, drafts magenta. Right side shows
-  per-state counts: `◐` needs you (red), `●` busy (yellow), `✎` unsent draft (magenta), `○` idle.
+  per-state counts: `◐` needs you (red), `●` busy (yellow), `✎` unsent draft (magenta), `○` idle,
+  `⏸` restored and waiting for Enter.
+- **Optional persistence**: named sessions survive a reboot or a dead tmux server. `tmux new -As NAME`
+  brings every window back with its name, directory and Claude conversation (`claude --resume`).
 
 ![window picker](demo/picker.png)
 
@@ -72,8 +75,53 @@ Set before the `run-shell` / `@plugin` line.
 | `@tmux_claude_key_tree` | `W`     | native `choose-tree`, with the duplicated title suffix removed         |
 | `@tmux_claude_rename`   | `on`    | window name follows the pane title                                     |
 | `@tmux_claude_status`   | `off`   | rewrite `window-status-format` / `status-right` with states and counts |
+| `@tmux_claude_persist`  | `off`   | snapshot named sessions and restore them by name, see below              |
 
 Environment: `TMUX_CLAUDE_GREP_LINES` (default 5000) lines of scrollback per pane for `prefix g`.
+
+## Surviving a reboot
+
+tmux keeps sessions in memory; Claude Code keeps every conversation on disk. With
+`@tmux_claude_persist on`, tmux-claude bridges the two:
+
+```tmux
+set -g @tmux_claude_persist on
+```
+
+```sh
+~/.tmux/tmux-claude/bin/tmux-claude-persist install-hook   # once; TPM path: ~/.tmux/plugins/tmux-claude
+```
+
+`install-hook` adds a `SessionStart` hook to `~/.claude/settings.json` so each Claude pane records its
+session id (Claude cannot be asked for it from outside). Claude sessions already running pick it up on
+their next `/clear` or restart; until then they restore via `claude --resume` with Claude's own
+session picker.
+
+What happens:
+
+- **Save.** Every named session is written to `~/.local/state/tmux-claude/NAME.tsv` on every
+  window change (and every status refresh when the status bar is on): window index, name,
+  directory, Claude session id, visit order, and the exact command line Claude was started with.
+  The previous copy is kept as `.bak`. Auto-named sessions (`0`, `1`, … from a bare `tmux`) are
+  never saved, so a throwaway `tmux` is just that.
+- **Restore.** After a reboot, `tmux new -As NAME` (attach or create) recreates `NAME`, tmux fires
+  `session-created`, and tmux-claude fills in the windows from `NAME.tsv`. A session is only filled
+  while it is fresh (one window, a shell), and it is only ever written by a session of the same name,
+  so a fresh `NAME` cannot clobber its own snapshot and a different name never touches it.
+- **Resume, lazily.** Each restored Claude window runs a placeholder (`⏸` in the picker and status
+  bar) showing the task name; **Enter** starts Claude with the saved flags plus `--resume <id>`,
+  **q** closes it. Forty windows restore in a second and cost nothing until you visit them.
+  Plain shell windows come back as shells in their directory.
+- **Lost**: the turn that was running, scrollback, pane splits.
+
+```sh
+tmux-claude-persist ls            # what is saved
+tmux-claude-persist forget NAME   # drop a snapshot (e.g. you killed NAME on purpose and will reuse the name)
+tmux-claude-persist save          # force a snapshot now
+```
+
+`TMUX_CLAUDE_STATE_DIR` overrides the snapshot directory. `prefix w` → `ctrl-n` starts Claude with
+`--session-id`, so windows opened from the picker are tracked even without the hook.
 
 ## How it works
 
