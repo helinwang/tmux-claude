@@ -2,14 +2,14 @@
 
 Running twenty [Claude Code](https://docs.anthropic.com/en/docs/claude-code) sessions in tmux
 windows all named `claude`? tmux-claude names each window after its task, shows which ones are
-busy, idle, or waiting on a prompt you half-typed, and gives you Emacs-style buffer navigation
+busy, idle, or waiting on a background agent or shell, and gives you Emacs-style buffer navigation
 over all of them: fuzzy switch, grep every scrollback, jump back.
 
 Everything except the busy/idle detection is plain tmux and works for any window.
 
 - **`prefix w`** – fuzzy window picker (think `ivy-switch-buffer`). Type to narrow, Enter to jump.
-  Rows show session, what Claude is doing (`◐` needs you, `●` busy, `✎` unsent draft, `○` idle), task name, and age.
-  Ordered by last visited; the current window is dimmed and starts under the cursor, so Enter alone just closes the picker. Filter with `alt-n` / `alt-b` / `alt-i` / `alt-d` / `alt-a`,
+  Rows show session, what Claude is doing (`●` busy, `◐` waiting on a background agent or shell, `○` idle, `?` needs you), task name, and age.
+  Ordered by last visited; the current window is dimmed and starts under the cursor, so Enter alone just closes the picker. Filter with `alt-n` / `alt-b` / `alt-w` / `alt-i` / `alt-a`,
   kill with `ctrl-x`, `ctrl-n` opens a new window in the highlighted window's directory and starts `claude`.
 - **`prefix g`** – grep the scrollback of *every* pane at once (think `multi-occur` / `counsel-rg`).
   Live results with context preview. Enter jumps to that window and scrolls to the line.
@@ -17,9 +17,9 @@ Everything except the busy/idle detection is plain tmux and works for any window
 - **Window names = Claude's task title.** Claude Code writes the task summary into the pane title;
   tmux-claude makes the window name follow it, so the status bar and every native tmux picker show
   "Fix flaky upload test" instead of `claude`.
-- **Optional status bar**: windows that need you red, busy yellow, drafts magenta. Right side shows
-  per-state counts: `◐` needs you (red), `●` busy (yellow), `✎` unsent draft (magenta), `○` idle,
-  `⏸` restored and waiting for Enter.
+- **Optional status bar**: windows that need you red, busy yellow, waiting cyan. Right side shows
+  per-state counts: `●` busy (yellow), `◐` waiting on a background agent/shell/monitor (cyan), `○` idle,
+  `⏸` restored and waiting for Enter, `?` needs you (red, rightmost).
 - **Optional persistence**: named sessions survive a reboot or a dead tmux server. `tmux new -As NAME`
   brings every window back with its name, directory and Claude conversation (`claude --resume`).
 
@@ -129,10 +129,10 @@ Nothing exotic. `display-popup -E` runs a script in a floating pane; fzf draws t
 `tmux list-windows -F` and `capture-pane -p` feed it; `switch-client -t session:index` jumps.
 
 - **State** (`bin/tmux-claude-state`): reads the last few lines of each pane. A permission prompt,
-  question menu, or `[y/n]` means it needs you; `esc to interrupt` in the footer, `Waiting for N background
-  agents`, `N shells · ↓ to manage` in the footer, `done · N shells still running`, or a `◯` row in the task list
-  under the footer means busy (a background shell, monitor or agent will wake the turn); a `❯` prompt with
-  text after it means an unsent draft; a bare prompt means idle. Stored in the window
+  question menu, or `[y/n]` means it needs you; `esc to interrupt` in the footer means busy;
+  `Waiting for N background agents`, `N shells · ↓ to manage` in the footer, `done · N shells still running`,
+  or a `◯` row in the task list under the footer means waiting (the turn ended, a background shell, monitor
+  or agent will wake it); otherwise a `❯` prompt means idle. Stored in the window
   option `@state` for the status bar. Counts on the right cover every session, not just the one on screen.
 - **Last visited**: a `pane-focus-in` hook stamps an epoch into `@visited` on every window you land in.
   The picker sorts by it; `prefix b` takes the second entry.

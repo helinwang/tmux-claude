@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Classify every window by what its Claude Code pane is doing.
 #   ask   = waiting on you: permission prompt, question menu, plan approval
-#   busy  = running (footer shows "esc to interrupt" / "ctrl+c to interrupt"),
-#           or turn ended with a background agent/shell/monitor still running ("Waiting for N background agent",
-#           "◯" task rows, "N shells, 1 monitor · ↓ to manage" in the footer, "N shells still running")
-#   draft = idle, prompt has unsent text
+#   busy  = running (footer shows "esc to interrupt" / "ctrl+c to interrupt")
+#   wait  = turn ended, but a background agent/shell/monitor is still running and will wake it
+#           ("Waiting for N background agent", "◯" task rows, "N shells, 1 monitor · ↓ to manage" in the footer,
+#           "N shells still running")
 #   idle  = at prompt
 #   saved = restored placeholder, Enter resumes (tmux-claude-resume)
 #   other = not a Claude pane
@@ -22,19 +22,18 @@ while IFS=$'\t' read -r win wid; do
 done < <(tmux list-windows -a -F '#{session_name}:#{window_index}	#{window_id}')
 [ ${#cap[@]} -gt 0 ] || exit 0
 out=$(tmux "${cap[@]::${#cap[@]}-1}" 2>/dev/null | awk -v set_opt=$set_opt -v counts=$counts '
-  function flush(   i, lo, st, last) {   # classify the last 12 non-blank lines of the current pane
+  function flush(   i, lo, st, run, bg) {   # classify the last 12 non-blank lines of the current pane
     if (win == "") return
     lo = n - 12; if (lo < 0) lo = 0
-    st = "other"; last = ""
+    st = "other"; run = 0; bg = 0
     for (i = lo; i < n; i++) {
       if (L[i] ~ /⏸ tmux-claude: Enter to resume/) { st = "saved"; break }
       if (L[i] ~ /Esc to cancel|Enter to (select|confirm|submit)|\[[yY]\/[nN]\]|Do you want to/) { st = "ask"; break }
-      if (L[i] ~ /(esc|ctrl\+c) to interrupt/) st = "busy"
-      if (L[i] ~ /Waiting for [0-9]+ background agent|↓ to manage|· [0-9]+ (shell|monitor|agent)s? still running/ || L[i] ~ /^[[:space:]]*◯ /) st = "busy"   # turn ended, but a background agent/shell/monitor will wake it
-      if (L[i] ~ /^❯/) last = L[i]
-      if (st == "other" && (L[i] ~ /^❯/ || L[i] ~ /shift\+tab/)) st = "idle"
+      if (L[i] ~ /(esc|ctrl\+c) to interrupt/) run = 1
+      if (L[i] ~ /Waiting for [0-9]+ background agent|↓ to manage|· [0-9]+ (shell|monitor|agent)s? still running/ || L[i] ~ /^[[:space:]]*◯ /) bg = 1   # turn ended, but a background agent/shell/monitor will wake it
+      if (L[i] ~ /^❯/ || L[i] ~ /shift\+tab/) st = "idle"
     }
-    if (st == "idle" && last ~ /^❯ [^[:space:]]/) st = "draft"   # input box = last ❯ line
+    if (st != "saved" && st != "ask") { if (run) st = "busy"; else if (bg) st = "wait" }   # actively running beats waiting
     cnt[st]++
     if (!counts) printf "%s\t%s\n", win, st
     if (set_opt) setcmd = setcmd (setcmd == "" ? "" : " ; ") "set -w -t " wid " @state " st
@@ -45,7 +44,7 @@ out=$(tmux "${cap[@]::${#cap[@]}-1}" 2>/dev/null | awk -v set_opt=$set_opt -v co
   { L[n++] = $0 }
   END {
     flush()
-    if (counts) printf "#[fg=white,bg=red] ◐%d #[default] #[fg=black,bg=yellow] ●%d #[default] #[fg=white,bg=magenta] ✎%d #[default] ○%d%s\n", cnt["ask"], cnt["busy"], cnt["draft"], cnt["idle"], cnt["saved"] ? sprintf(" ⏸%d", cnt["saved"]) : ""
+    if (counts) printf "#[fg=black,bg=yellow] ●%d #[default] #[fg=black,bg=cyan] ◐%d #[default] ○%d%s #[fg=white,bg=red] ?%d #[default]\n", cnt["busy"], cnt["wait"], cnt["idle"], cnt["saved"] ? sprintf(" ⏸%d", cnt["saved"]) : "", cnt["ask"]
     if (set_opt) print "\002" setcmd
   }')
 head=${out%%$'\n\002'*}

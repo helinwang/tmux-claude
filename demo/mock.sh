@@ -12,7 +12,7 @@ mk() { # session window-title state body...
   else $T new-session -d -s "$s" -x 110 -y 32 "$fc" "$t" "$st" "$@"; fi
 }
 mk api   "Rate limiter for public API"      busy  "● Added token bucket in middleware/ratelimit.go" "  Running go test ./... (3 packages)"
-mk api   "Fix flaky upload test"            draft "● The test races the temp dir cleanup. Patched with t.Cleanup." "  12 passed, 0 failed."
+mk api   "Fix flaky upload test"            wait  "● The test races the temp dir cleanup. Patched with t.Cleanup." "  Soak run (200 iterations) is in a background shell."
 mk api   "Migrate sessions table"           idle  "● Migration 0042 written. Dry run against staging hit the 30s statement timeout," "  retry with a smaller batch size?"
 mk web   "Dark mode toggle"                 idle  "● Done. Theme persists in localStorage, respects prefers-color-scheme."
 mk web   "Checkout page timeout errors"     busy  "● Reproduced: fetch to /api/cart hits the 10s client timeout with >50 items." "  Profiling the serializer now."

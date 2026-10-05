@@ -2,7 +2,7 @@
 # ivy-style window switcher. Type to narrow, Enter to jump.
 # Rows: session:idx  state-icon  name  age.  ⏸ = restored placeholder (Enter in it resumes Claude).  Order: last visited first (@visited). Current window is dimmed
 # and the cursor starts on it, so Enter with no typing just closes the picker.
-# Keys: alt-n needs-you, alt-b busy, alt-i idle, alt-d draft, alt-a all, ctrl-x kill, ctrl-n new window (same dir, runs claude).
+# Keys: alt-n needs-you, alt-b busy, alt-i idle, alt-w waiting, alt-a all, ctrl-x kill, ctrl-n new window (same dir, runs claude).
 # usage: tmux-claude-win            popup picker
 #        tmux-claude-win --last     jump to previously visited window (global, across sessions)
 #        tmux-claude-win --preview W   (internal) preview helper for fzf
@@ -37,14 +37,14 @@ export STATEF=$(mktemp); trap 'rm -f "$STATEF"' EXIT
 "$here/tmux-claude-state" --set > "$STATEF"
 export CUR=$cur SESSIONS=$(tmux list-sessions -F '#S' | tr '\n' ' ') COLS=$(tput cols)   # list() runs in fzf reload subshells
 
-list() {   # $1 = filter: all|ask|busy|idle|draft
+list() {   # $1 = filter: all|ask|busy|wait|idle
   tmux list-windows -a -F '#{?@visited,#{@visited},0}	#{window_activity}	#{session_name}:#{window_index}	#{window_name}' \
   | sort -t"$(printf '\t')" -k1,1nr -k2,2nr | cut -f2- \
   | awk -F'\t' -v OFS='\t' -v cur="$CUR" -v filt="${1:-all}" -v now="$(date +%s)" -v sess="$SESSIONS" -v statef="$STATEF" -v cols="${COLS:-120}" '
     BEGIN {
       while ((getline l < statef) > 0) { split(l, a, "\t"); st[a[1]] = a[2] }
       n = split(sess, sl, " "); for (i = 1; i <= n; i++) col[sl[i]] = 31 + (i % 6)
-      icon["ask"] = "\033[1;31m◐\033[0m"; icon["busy"] = "\033[33m●\033[0m"; icon["draft"] = "\033[35m✎\033[0m"; icon["idle"] = "○"; icon["saved"] = "⏸"; icon["other"] = " "
+      icon["ask"] = "\033[1;31m?\033[0m"; icon["busy"] = "\033[33m●\033[0m"; icon["wait"] = "\033[36m◐\033[0m"; icon["idle"] = "○"; icon["saved"] = "⏸"; icon["other"] = " "
       nw = cols - 26; if (nw < 20) nw = 20        # name fills the width: 2 pointer + 14 target + icon + age + spaces
     }
     function age(t,  d) { d = now - t; if (d < 60) return d "s"; if (d < 3600) return int(d/60) "m"; if (d < 86400) return int(d/3600) "h"; return int(d/86400) "d" }
@@ -62,12 +62,12 @@ rows=$(list all)
 n=$(awk -F'\t' -v c="$cur" '$1==c {print NR; exit}' <<<"$rows")
 start=(); [ "${n:-1}" -gt 1 ] && start=(--sync --bind "start:pos($n)")   # cursor on the current window
 sel=$(fzf <<<"$rows" --ansi --color=gutter:-1 "${start[@]}" --delimiter='\t' --with-nth=2 --layout=reverse --no-sort --tiebreak=index \
-        --prompt='window> ' --header='alt-n needs you  alt-b busy  alt-i idle  alt-d draft  alt-a all  ctrl-x kill  ctrl-n new' \
+        --prompt='window> ' --header='alt-n needs you  alt-b busy  alt-w waiting  alt-i idle  alt-a all  ctrl-x kill  ctrl-n new' \
         --preview "$self --preview {1}" --preview-window=down:33%:nowrap \
         --bind "alt-n:change-prompt(needs you> )+reload(bash -c 'list ask')" \
         --bind "alt-b:change-prompt(busy> )+reload(bash -c 'list busy')" \
         --bind "alt-i:change-prompt(idle> )+reload(bash -c 'list idle')" \
-        --bind "alt-d:change-prompt(draft> )+reload(bash -c 'list draft')" \
+        --bind "alt-w:change-prompt(waiting> )+reload(bash -c 'list wait')" \
         --bind "alt-a:change-prompt(window> )+reload(bash -c 'list all')" \
         --bind "ctrl-x:execute-silent(tmux kill-window -t {1})+reload(bash -c 'list all')" \
         --bind "ctrl-n:execute-silent($self --new {1})+abort") || exit 0
