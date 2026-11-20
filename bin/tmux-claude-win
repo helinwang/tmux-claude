@@ -50,8 +50,9 @@ models() {   # print "session:idx<TAB>model" for windows whose active pane runs 
 }
 
 export STATEF=$(mktemp) MODELF=$(mktemp) MCYCF=$(mktemp); trap 'rm -f "$STATEF" "$MODELF" "$MCYCF"' EXIT
-"$here/tmux-claude-state" --set > "$STATEF"
+"$here/tmux-claude-state" --set > "$STATEF" &   # in parallel with models (state is the slow one)
 models | sed -e 's/\tclaude-/\t/' -e 's/-\([0-9]\{1,2\}\)-\([0-9]\{1,2\}\)\(-[0-9]\{8\}\)\{0,1\}$/-\1.\2/' > "$MODELF"   # claude-opus-5-5 -> opus-5.5
+wait   # state scan ran alongside the model lookup
 export CUR=$cur SESSIONS=$(tmux list-sessions -F '#S' | tr '\n' ' ') COLS=$(tput cols)   # list() runs in fzf reload subshells
 
 list() {   # $1 = filter: all|ask|busy|wait|idle|model (model = cycle to the next model present, then back to all)
