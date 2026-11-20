@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ivy-style window switcher. Type to narrow, Enter to jump.
-# Rows: session:idx  state-icon  name  model  age (model = last one in the window's Claude transcript).  ⏸ = restored placeholder (Enter in it resumes Claude).  Order: last visited first (@visited). Current window is dimmed
+# Rows: session:idx  state-icon  name  model  age (model = last one in the window's Claude transcript: API model id, or a later /model switch).  ⏸ = restored placeholder (Enter in it resumes Claude).  Order: last visited first (@visited). Current window is dimmed
 # and the cursor starts on it, so Enter with no typing just closes the picker.
 # Keys: alt-n needs-you, alt-b busy, alt-i idle, alt-w waiting, alt-m cycle model, alt-a all, ctrl-x kill, ctrl-n new window (same dir, runs claude).
 # usage: tmux-claude-win            popup picker
@@ -43,7 +43,9 @@ models() {   # print "session:idx<TAB>model" for windows whose active pane runs 
     BEGIN { n = split(map, a, " "); for (i = 1; i <= n; i++) { split(a[i], kv, "="); w[kv[1]] = kv[2] } }
     function out() { if (sid != "" && m != "") print w[sid] "\t" m }
     /^==> .* <==$/ { out(); sid = $0; sub(/.*\//, "", sid); sub(/\.jsonl <==$/, "", sid); m = ""; next }
-    { s = $0; while (match(s, /"model":"[^"]*"/)) { v = substr(s, RSTART + 9, RLENGTH - 10); if (v != "<synthetic>") m = v; s = substr(s, RSTART + RLENGTH) } }
+    /"content":"<local-command-stdout>Set model to `[A-Za-z]+ [0-9.]+`/ {   # /model switch: show it before the next reply
+      match($0, /Set model to `[^`]*`/); v = tolower(substr($0, RSTART + 14, RLENGTH - 15)); gsub(/[ .]/, "-", v); m = "claude-" v; next }
+    { s = $0; while (match(s, /"model":"claude-[^"]*"/)) { m = substr(s, RSTART + 9, RLENGTH - 10); s = substr(s, RSTART + RLENGTH) } }   # claude-* only: skips Agent tool inputs ("model":"fable") and <synthetic>
     END { out() }'
 }
 
