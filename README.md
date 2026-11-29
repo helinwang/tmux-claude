@@ -9,7 +9,7 @@ Everything except the busy/idle detection is plain tmux and works for any window
 
 - **`prefix w`** – fuzzy window picker (think `ivy-switch-buffer`). Type to narrow, Enter to jump.
   Rows show session, what Claude is doing (`●` busy, `◐` waiting on a background agent or shell, `○` idle, `?` needs you), task name, model (`opus-5.5`, `fable-5.2`, … from the window's Claude transcript), and age.
-  Ordered by last visited; the current window is dimmed and starts under the cursor, so Enter alone just closes the picker. Filter with `alt-n` / `alt-b` / `alt-w` / `alt-i` / `alt-a`; `alt-m` cycles through the models in use (or just type `fable`),
+  Windows waiting on a question (`?`) come first, the rest by last visited; the current window is dimmed and starts under the cursor, so Enter alone just closes the picker. Filter with `alt-n` / `alt-b` / `alt-w` / `alt-i` / `alt-a`; `alt-m` cycles through the models in use (or just type `fable`),
   kill with `ctrl-x`, `ctrl-n` opens a new window in the highlighted window's directory and starts `claude`.
 - **`prefix g`** – grep the scrollback of *every* pane at once (think `multi-occur` / `counsel-rg`).
   Live results with context preview. Enter jumps to that window and scrolls to the line.

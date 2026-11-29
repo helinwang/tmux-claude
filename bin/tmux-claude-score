@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Score every tmux window 0-9 by how much its screen is worth looking at now, using Claude Haiku.
+
+usage: tmux-claude-score        refresh scores, write $CACHE/scores ("session:idx<TAB>score")
+
+Each window is scored on its own, and only once its screen has settled: no activity for SETTLE seconds
+(TMUX_CLAUDE_SCORE_SETTLE, default 30). A window still changing keeps its last score. Scores are cached by
+screen content, so a settled screen hits the API once.
+Key: $ANTHROPIC_API_KEY, else ANTHROPIC_API_KEY=... in $TMUX_CLAUDE_KEYFILE (default ~/.config/anthropic/api_key.env).
+No key = exit 0, nothing written. The key is never exported, so Claude Code keeps using its own login.
+"""
+import concurrent.futures as cf, hashlib, json, os, re, subprocess, sys, time, urllib.request
+
+MODEL = os.environ.get("TMUX_CLAUDE_SCORE_MODEL", "claude-haiku-5-5")
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")), "tmux-claude")
+HASHES = os.path.join(CACHE, "score")          # one file per screen hash, holding its score
+OUT = os.path.join(CACHE, "scores")
+LINES, CHARS, WORKERS, TTL = 80, 6000, 16, 7 * 86400
+SETTLE = int(os.environ.get("TMUX_CLAUDE_SCORE_SETTLE", "30"))
+
+SYSTEM = """You triage a developer's tmux windows. Each one shows a terminal screen, usually a Claude Code session.
+Rate how much this window deserves the developer's attention right now, 0-9:
+9   asks the developer a question or needs a decision, or reports a finished result or important finding to review
+7-8 an error, failure, blocker, alert, or something that went wrong
+4-6 work in progress with output worth a glance
+1-3 routine: idle at the prompt, nothing new, or the developer already replied
+0   empty shell or nothing relevant
+Reply on one line: the digit, then " | ", then a summary of at most 15 words saying what the window is waiting for or showing."""
+
+def key():
+    k = os.environ.get("ANTHROPIC_API_KEY")
+    if k:
+        return k
+    f = os.environ.get("TMUX_CLAUDE_KEYFILE", os.path.expanduser("~/.config/anthropic/api_key.env"))
+    try:
+        for line in open(f):
+            m = re.match(r"\s*(?:export\s+)?ANTHROPIC_API_KEY=['\"]?([^'\"\s]+)", line)
+            if m:
+                return m.group(1)
+    except OSError:
+        pass
+    return None
+
+
+def screen(win):
+    r = subprocess.run(["tmux", "capture-pane", "-p", "-J", "-t", win], capture_output=True, text=True)
+    lines = r.stdout.rstrip().splitlines()[-LINES:]
+    return "\n".join(l.rstrip() for l in lines)[-CHARS:]
+
+
+def ask(k, name, text):
+    txt = call(k, SYSTEM, f"Window name: {name}\n\n<screen>\n{text}\n</screen>", 60)
+    m = re.match(r"\D*(\d)\s*\|?\s*(.*)", txt.strip().splitlines()[0] if txt.strip() else "")
+    return (int(m.group(1)), m.group(2).replace("\t", " ")[:120]) if m else None
+
+
+def call(k, system, user, max_tokens):
+    body = {"model": MODEL, "max_tokens": max_tokens, "system": system, "messages": [{"role": "user", "content": user}],
+            "thinking": {"type": "disabled"}}
+    req = urllib.request.Request("https://api.anthropic.com/v1/messages", json.dumps(body).encode(), {
+        "x-api-key": k, "anthropic-version": "2023-06-01", "content-type": "application/json"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        msg = json.load(r)
+    return "".join(b.get("text", "") for b in msg.get("content", []) if b.get("type") == "text")
+
+
+def main():
+    k = key()
+    if not k:
+        return 0
+    os.makedirs(HASHES, exist_ok=True)
+    wins = subprocess.run(["tmux", "list-windows", "-a", "-F", "#{session_name}:#{window_index}\t#{window_activity}\t#{window_name}"],
+                          capture_output=True, text=True).stdout.splitlines()
+    prev = {}
+    try:
+        prev = dict(l.split("\t", 1) for l in open(OUT).read().split("\n") if "\t" in l)
+    except OSError:
+        pass
+    scores, todo, now = {}, [], int(time.time())
+    for row in wins:
+        win, act, name = (row.split("\t", 2) + ["", ""])[:3]
+        if now - int(act or now) < SETTLE:      # still changing: keep the last score, score it once it settles
+            if win in prev:
+                scores[win] = prev[win].split("\t")[-1]
+            continue
+        text = screen(win)
+        if not text.strip():
+            scores[win] = "0"
+            continue
+        h = os.path.join(HASHES, hashlib.sha1(f"v2\0{MODEL}\0{name}\0{text}".encode()).hexdigest()[:20])
+        try:
+            scores[win] = open(h).read().split("\t", 1)[0].strip()
+            os.utime(h)
+        except OSError:
+            todo.append((win, name, text, h))
+
+    def run(job):
+        win, name, text, h = job
+        try:
+            s = ask(k, name, text)
+        except Exception as e:                  # network/API error: keep the last score
+            print(f"{win}: {e}", file=sys.stderr)
+            return win, None
+        if s is None:
+            return win, None
+        with open(h, "w") as f:
+            f.write(f"{s[0]}\t{s[1]}")
+        return win, (str(s[0]), s[1])
+
+    with cf.ThreadPoolExecutor(WORKERS) as ex:
+        for win, s in ex.map(run, todo):
+            if s is not None:
+                scores[win] = s[0]
+            elif win in prev:                   # API error: keep the last score
+                scores[win] = prev[win].split("\t")[-1]
+    tmp = OUT + f".{os.getpid()}"
+    with open(tmp, "w") as f:
+        f.writelines(f"{w}\t{s}\n" for w, s in scores.items())
+    os.replace(tmp, OUT)
+                                                # prune screens not seen for a week
+    for e in os.scandir(HASHES):
+        if now - e.stat().st_mtime > TTL:
+            os.unlink(e.path)
+    print(f"{len(wins)} windows, {len(todo)} scored", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

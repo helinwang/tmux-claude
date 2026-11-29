@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ivy-style window switcher. Type to narrow, Enter to jump.
-# Rows: session:idx  state-icon  name  model  age (model = last one in the window's Claude transcript: API model id, or a later /model switch).  ⏸ = restored placeholder (Enter in it resumes Claude).  Order: last visited first (@visited). Current window is dimmed
+# Rows: session:idx  state-icon  name  model  age (model = last one in the window's Claude transcript: API model id, or a later /model switch).  ⏸ = restored placeholder (Enter in it resumes Claude).  Order: needs-you (?) first, then last visited (@visited). The score column is Haiku's 0-9 attention score (tmux-claude-score, refreshed in the background on open, a window is scored once its screen settles), bold = 7+. Current window is dimmed
 # and the cursor starts on it, so Enter with no typing just closes the picker.
 # Keys: alt-n needs-you, alt-b busy, alt-i idle, alt-w waiting, alt-m cycle model, alt-a all, ctrl-x kill, ctrl-n new window (same dir, runs claude).
 # usage: tmux-claude-win            popup picker
@@ -49,27 +49,30 @@ models() {   # print "session:idx<TAB>model" for windows whose active pane runs 
     END { out() }'
 }
 
-export STATEF=$(mktemp) MODELF=$(mktemp) MCYCF=$(mktemp); trap 'rm -f "$STATEF" "$MODELF" "$MCYCF"' EXIT
+export STATEF=$(mktemp) MODELF=$(mktemp) MCYCF=$(mktemp) FILTF=$(mktemp); trap 'rm -f "$STATEF" "$MODELF" "$MCYCF" "$FILTF"' EXIT
+export SCOREF=${XDG_CACHE_HOME:-$HOME/.cache}/tmux-claude/scores   # written by tmux-claude-score (Haiku); stale is fine
 "$here/tmux-claude-state" --set > "$STATEF" &   # in parallel with models (state is the slow one)
 models | sed -e 's/\tclaude-/\t/' -e 's/-\([0-9]\{1,2\}\)-\([0-9]\{1,2\}\)\(-[0-9]\{8\}\)\{0,1\}$/-\1.\2/' > "$MODELF"   # claude-opus-5-5 -> opus-5.5
 wait   # state scan ran alongside the model lookup
 export CUR=$cur SESSIONS=$(tmux list-sessions -F '#S' | tr '\n' ' ') COLS=$(tput cols)   # list() runs in fzf reload subshells
 
-list() {   # $1 = filter: all|ask|busy|wait|idle|model (model = cycle to the next model present, then back to all)
+list() {   # $1 = filter: all|ask|busy|wait|idle|model|m:<model> (model = cycle to the next model present, then back to all)
   local m=
   if [ "$1" = model ]; then
     m=$(cut -f2 "$MODELF" | sort -u | awk -v c="$(cat "$MCYCF")" 'c == "" && NR == 1 { print; exit } $0 == c { getline n; print n; exit }')
     printf '%s' "$m" > "$MCYCF"; [ -n "$m" ] && set -- "m:$m" || set -- all
-  else : > "$MCYCF"; fi
+  elif [[ $1 != m:* ]]; then : > "$MCYCF"; fi
+  printf '%s' "${1:-all}" > "$FILTF"   # the background score refresh reloads the same view
   tmux list-windows -a -F '#{?@visited,#{@visited},0}	#{window_activity}	#{session_name}:#{window_index}	#{window_name}' \
   | sort -t"$(printf '\t')" -k1,1nr -k2,2nr | cut -f2- \
-  | awk -F'\t' -v OFS='\t' -v cur="$CUR" -v filt="${1:-all}" -v now="$(date +%s)" -v sess="$SESSIONS" -v statef="$STATEF" -v cols="${COLS:-120}" -v modelf="$MODELF" '
+  | awk -F'\t' -v OFS='\t' -v cur="$CUR" -v filt="${1:-all}" -v now="$(date +%s)" -v sess="$SESSIONS" -v statef="$STATEF" -v cols="${COLS:-120}" -v modelf="$MODELF" -v scoref="$SCOREF" '
     BEGIN {
       while ((getline l < statef) > 0) { split(l, a, "\t"); st[a[1]] = a[2] }
       while ((getline l < modelf) > 0) { split(l, a, "\t"); md[a[1]] = a[2] }
+      while ((getline l < scoref) > 0) { split(l, a, "\t"); sc[a[1]] = a[2] }
       n = split(sess, sl, " "); for (i = 1; i <= n; i++) col[sl[i]] = 31 + (i % 6)
       icon["ask"] = "\033[1;31m?\033[0m"; icon["busy"] = "\033[33m●\033[0m"; icon["wait"] = "\033[36m◐\033[0m"; icon["idle"] = "○"; icon["saved"] = "⏸"; icon["other"] = " "
-      nw = cols - 37; if (nw < 20) nw = 20        # name fills the width: 2 pointer + 14 target + icon + 10 model + age + spaces
+      nw = cols - 39; if (nw < 20) nw = 20        # name fills the width: 2 pointer + 14 target + icon + score + 10 model + age + spaces
     }
     function age(t,  d) { d = now - t; if (d < 60) return d "s"; if (d < 3600) return int(d/60) "m"; if (d < 86400) return int(d/3600) "h"; return int(d/86400) "d" }
     {
@@ -77,16 +80,20 @@ list() {   # $1 = filter: all|ask|busy|wait|idle|model (model = cycle to the nex
       if (filt ~ /^m:/) { if (md[win] != substr(filt, 3)) next }
       else if (filt != "all" && s != filt) next
       split(win, p, ":")
-      row = sprintf("\033[%dm%-14s\033[0m %s %-" nw "." nw "s \033[38;5;111m%-10.10s\033[0m %5s", col[p[1]], win, icon[s], name, md[win], age($1))
+      v = (win in sc) ? sc[win] : " "; v = (sc[win] + 0 >= 7) ? "\033[1;35m" v "\033[0m" : "\033[2m" v "\033[0m"   # bold = Haiku says 7+
+      row = sprintf("\033[%dm%-14s\033[0m %s %s %-" nw "." nw "s \033[38;5;111m%-10.10s\033[0m %5s", col[p[1]], win, icon[s], v, name, md[win], age($1))
       if (win == cur) row = "\033[2m" row "\033[0m"   # current window: dimmed, natural position
-      print win, row
-    }'
+      print (s == "ask" ? 1 : 0), NR, win, row   # needs-you first, then last visited (Haiku score is shown, not sorted on)
+    }' | sort -t"$(printf '\t')" -k1,1nr -k2,2n | cut -f3-
 }
 export -f list
 rows=$(list all)
 n=$(awk -F'\t' -v c="$cur" '$1==c {print NR; exit}' <<<"$rows")
 start=(); [ "${n:-1}" -gt 1 ] && start=(--sync --bind "start:pos($n)")   # cursor on the current window
-sel=$(fzf <<<"$rows" --ansi --color=gutter:-1 "${start[@]}" --delimiter='\t' --with-nth=2 --layout=reverse --no-sort --tiebreak=index --cycle \
+port=$((20000 + RANDOM % 20000))   # fzf --listen: the score refresh below pushes a reload when it finishes
+setsid -f bash -c '"$0" >/dev/null 2>&1; curl -s -m 2 -X POST "localhost:$1" -d "reload(bash -c '\''list \$(cat $FILTF)'\'')" >/dev/null 2>&1' \
+  "$here/tmux-claude-score" "$port" </dev/null >/dev/null 2>&1   # no fd on the popup pty, else the popup stays up until the refresh ends
+sel=$(fzf <<<"$rows" --listen="$port" --ansi --color=gutter:-1 "${start[@]}" --delimiter='\t' --with-nth=2 --layout=reverse --no-sort --tiebreak=index --cycle \
         --prompt='window> ' --header='alt-n needs you  alt-b busy  alt-w waiting  alt-i idle  alt-m model  alt-a all  ctrl-x kill  ctrl-n new' \
         --preview "$self --preview {1}" --preview-window=down:33%:nowrap:follow \
         --bind "alt-n:change-prompt(needs you> )+reload(bash -c 'list ask')" \
