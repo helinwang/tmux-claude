@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ivy-style window switcher. Type to narrow, Enter to jump.
-# Rows: session:idx  state-icon  name  model  age (model = last one in the window's Claude transcript: API model id, or a later /model switch).  ⏸ = restored placeholder (Enter in it resumes Claude).  Order: needs-you (?) first, then last visited (@visited); ctrl-b w opens a sort menu in the preview pane (l last visited, r recency = last message in the Claude transcript, m model fable/opus/sonnet/haiku, s score; picking the current sort again reverses it, and the choice is kept for the next open; esc or ctrl-g after ctrl-b or in the menu cancels instead of closing the picker). The score column is Haiku's 0-9 attention score (tmux-claude-score, refreshed in the background on open, a window is scored once its screen settles), bold = 7+. Current window is dimmed
+# Rows: session:idx  state-icon  score  name  model  ctx (tokens in context, as /context)  age (model = last one in the window's Claude transcript: API model id, or a later /model switch).  ⏸ = restored placeholder (Enter in it resumes Claude).  Order: needs-you (?) first, then last visited (@visited); ctrl-b w opens a sort menu in the preview pane (l last visited, r recency = last message in the Claude transcript, m model fable/opus/sonnet/haiku, s score, c context size; picking the current sort again reverses it, and the choice is kept for the next open; esc or ctrl-g after ctrl-b or in the menu cancels instead of closing the picker). The score column is Haiku's 0-9 attention score (tmux-claude-score, refreshed in the background on open, a window is scored once its screen settles), bold = 7+. Current window is dimmed
 # and the cursor starts on it, so Enter with no typing just closes the picker.
 # Keys: alt-n needs-you, alt-b busy, alt-i idle, alt-w waiting, alt-m cycle model, alt-a all, ctrl-b w sort menu, ctrl-x kill, ctrl-n new window (same dir, runs claude).
 # usage: tmux-claude-win            popup picker
@@ -39,10 +39,19 @@ models() {   # print "session:idx<TAB>model" for windows whose active pane runs 
     < <(tmux list-windows -a -F '#{session_name}:#{window_index}	#{@claude_session}')
   for s in "${!win_of[@]}"; do for f in "$d"/*/"$s".jsonl; do [ -f "$f" ] && files+=("$f"); done; done
   [ ${#files[@]} -gt 0 ] || return 0
-  tail -v -c 65536 "${files[@]}" 2>/dev/null | awk -v updf="$UPDF.raw" -v map="$(for s in "${!win_of[@]}"; do printf '%s=%s ' "$s" "${win_of[$s]}"; done)" '
+  tail -v -c 65536 "${files[@]}" 2>/dev/null | awk -v updf="$UPDF.raw" -v ctxf="$CTXF" -v map="$(for s in "${!win_of[@]}"; do printf '%s=%s ' "$s" "${win_of[$s]}"; done)" '
     BEGIN { n = split(map, a, " "); for (i = 1; i <= n; i++) { split(a[i], kv, "="); w[kv[1]] = kv[2] } }
-    function out() { if (sid != "" && m != "") print w[sid] "\t" m; if (sid != "" && ts != "") print w[sid] "\t" ts > updf }
-    /^==> .* <==$/ { out(); sid = $0; sub(/.*\//, "", sid); sub(/\.jsonl <==$/, "", sid); m = ""; ts = ""; next }
+    function out(  n, i, k) {
+      if (sid != "" && m != "") print w[sid] "\t" m
+      if (sid != "" && ts != "") print w[sid] "\t" ts > updf
+      if (sid != "" && u != "") {   # context size = last reply input + cache + output (same as tmux-claude-ctx)
+        sub(/.*"usage":\{/, "", u); n = 0; split("input_tokens cache_creation_input_tokens cache_read_input_tokens output_tokens", k, " ")
+        for (i = 1; i <= 4; i++) if (match(u, "\"" k[i] "\":[0-9]+")) n += substr(u, RSTART + length(k[i]) + 3, RLENGTH - length(k[i]) - 3)
+        print w[sid] "\t" n > ctxf
+      }
+    }
+    /^==> .* <==$/ { out(); sid = $0; sub(/.*\//, "", sid); sub(/\.jsonl <==$/, "", sid); m = ""; ts = ""; u = ""; next }
+    /"type":"assistant"/ && /"usage":\{"input_tokens":/ { u = $0 }
     /^\{"type":"(user|assistant)"/ || /"type":"(user|assistant)","/ { if (match($0, /"timestamp":"[^"]*"/)) ts = substr($0, RSTART + 13, RLENGTH - 14) }   # recency: last real message (idle sessions still rewrite cost/summary lines, so mtime lies)
     /"content":"<local-command-stdout>Set model to `[A-Za-z]+ [0-9.]+`/ {   # /model switch: show it before the next reply
       match($0, /Set model to `[^`]*`/); v = tolower(substr($0, RSTART + 14, RLENGTH - 15)); gsub(/[ .]/, "-", v); m = "claude-" v; next }
@@ -50,9 +59,9 @@ models() {   # print "session:idx<TAB>model" for windows whose active pane runs 
     END { out() }'
 }
 
-export STATEF=$(mktemp) MODEF=$(mktemp) MODELF=$(mktemp) MCYCF=$(mktemp) FILTF=$(mktemp) UPDF=$(mktemp); trap 'rm -f "$STATEF" "$MODEF" "$MODELF" "$MCYCF" "$FILTF" "$UPDF"' EXIT   # MODEF non-empty = after ctrl-b / in the sort menu (esc cancels it)
+export STATEF=$(mktemp) MODEF=$(mktemp) MODELF=$(mktemp) MCYCF=$(mktemp) FILTF=$(mktemp) UPDF=$(mktemp) CTXF=$(mktemp); trap 'rm -f "$STATEF" "$MODEF" "$MODELF" "$MCYCF" "$FILTF" "$UPDF" "$CTXF"' EXIT   # MODEF non-empty = after ctrl-b / in the sort menu (esc cancels it)
 export SORTF=${XDG_CACHE_HOME:-$HOME/.cache}/tmux-claude/sort   # sort key l|r|m|s, "-" appended when reversed; kept across opens
-grep -qxE '[lrms]-?' "$SORTF" 2>/dev/null || { mkdir -p "${SORTF%/*}"; echo l > "$SORTF"; }
+grep -qxE '[lrmsc]-?' "$SORTF" 2>/dev/null || { mkdir -p "${SORTF%/*}"; echo l > "$SORTF"; }
 export SCOREF=${XDG_CACHE_HOME:-$HOME/.cache}/tmux-claude/scores   # written by tmux-claude-score (Haiku); stale is fine
 "$here/tmux-claude-state" --set > "$STATEF" &   # in parallel with models (state is the slow one)
 models | sed -e 's/\tclaude-/\t/' -e 's/-\([0-9]\{1,2\}\)-\([0-9]\{1,2\}\)\(-[0-9]\{8\}\)\{0,1\}$/-\1.\2/' > "$MODELF"   # claude-opus-5-5 -> opus-5.5
@@ -60,20 +69,20 @@ wait   # state scan ran alongside the model lookup
 [ -s "$UPDF.raw" ] && paste <(cut -f1 "$UPDF.raw") <(cut -f2 "$UPDF.raw" | date -f - +%s) > "$UPDF"; rm -f "$UPDF.raw"   # ISO -> epoch in one fork
 export CUR=$cur SESSIONS=$(tmux list-sessions -F '#S' | tr '\n' ' ') COLS=$(tput cols)   # list() runs in fzf reload subshells
 
-sortname() { case $1 in r) echo recency;; m) echo model;; s) echo score;; *) echo 'last visit';; esac; }
+sortname() { case $1 in r) echo recency;; m) echo model;; s) echo score;; c) echo context;; *) echo 'last visit';; esac; }
 label() { local k; k=$(cat "$SORTF"); printf ' sort: %s %s ' "$(sortname "${k%-}")" "$([[ $k == *- ]] && echo '↑' || echo '↓')"; }
 sortset() { local k; k=$(cat "$SORTF"); if [ "${k%-}" = "$1" ]; then [[ $k == *- ]] && k=$1 || k=$1-; else k=$1; fi; echo "$k" > "$SORTF"; }   # same key again = reverse
 cancelkey() {   # esc / ctrl-g: leave the ctrl-b / sort-menu state if in it, else close the picker (unbound esc would do nothing)
-  local a=abort; [ -s "$MODEF" ] && { : > "$MODEF"; a="unbind(w,l,r,m,s)+change-preview($SELF --preview {1})+transform-preview-label(bash -c label)"; }
+  local a=abort; [ -s "$MODEF" ] && { : > "$MODEF"; a="unbind(w,l,r,m,s,c)+change-preview($SELF --preview {1})+transform-preview-label(bash -c label)"; }
   curl -s -m 1 -X POST "localhost:$PORT" -d "$a" >/dev/null 2>&1 &   # async: fzf is blocked in this execute-silent
 }
 menu() {   # the sort menu, shown in the preview pane
   local k c; k=$(cat "$SORTF")
   printf '\033[1msort by\033[0m   (again = reverse, esc / ctrl-g = close)\n\n'
-  for c in l r m s; do
+  for c in l r m s c; do
     printf '  \033[1;33m%s\033[0m  %-11s %s\n' "$c" "$(sortname $c)" "$([ "${k%-}" = $c ] && { [[ $k == *- ]] && echo '↑' || echo '↓'; })"
   done
-  printf '\n  \033[2mlast visit = @visited, recency = last Claude message (user or reply),\n  model = fable opus sonnet haiku, score = Haiku attention 9..0\033[0m\n'
+  printf '\n  \033[2mlast visit = @visited, recency = last Claude message (user or reply),\n  model = fable opus sonnet haiku, score = Haiku attention 9..0,\n  context = tokens in the window now (same as /context)\033[0m\n'
 }
 list() {   # $1 = filter: all|ask|busy|wait|idle|model|m:<model> (model = cycle to the next model present, then back to all), - = keep the current filter
   local m= k
@@ -85,16 +94,18 @@ list() {   # $1 = filter: all|ask|busy|wait|idle|model|m:<model> (model = cycle 
   elif [[ $1 != m:* ]]; then : > "$MCYCF"; fi
   printf '%s' "${1:-all}" > "$FILTF"   # the background score refresh reloads the same view
   tmux list-windows -a -F '#{?@visited,#{@visited},0}	#{window_activity}	#{session_name}:#{window_index}	#{window_name}' \
-  | awk -F'\t' -v OFS='\t' -v cur="$CUR" -v filt="${1:-all}" -v now="$(date +%s)" -v sess="$SESSIONS" -v statef="$STATEF" -v cols="${COLS:-120}" -v modelf="$MODELF" -v scoref="$SCOREF" -v updf="$UPDF" -v key="${k%-}" '
+  | awk -F'\t' -v OFS='\t' -v cur="$CUR" -v filt="${1:-all}" -v now="$(date +%s)" -v sess="$SESSIONS" -v statef="$STATEF" -v cols="${COLS:-120}" -v modelf="$MODELF" -v scoref="$SCOREF" -v updf="$UPDF" -v ctxf="$CTXF" -v key="${k%-}" '
     BEGIN {
       while ((getline l < updf) > 0) { split(l, a, "\t"); up[a[1]] = a[2] }
+      while ((getline l < ctxf) > 0) { split(l, a, "\t"); cx[a[1]] = a[2] }
       while ((getline l < statef) > 0) { split(l, a, "\t"); st[a[1]] = a[2] }
       while ((getline l < modelf) > 0) { split(l, a, "\t"); md[a[1]] = a[2] }
       while ((getline l < scoref) > 0) { split(l, a, "\t"); sc[a[1]] = a[2] }
       n = split(sess, sl, " "); for (i = 1; i <= n; i++) col[sl[i]] = 31 + (i % 6)
       icon["ask"] = "\033[1;31m?\033[0m"; icon["busy"] = "\033[33m●\033[0m"; icon["wait"] = "\033[36m◐\033[0m"; icon["idle"] = "○"; icon["saved"] = "⏸"; icon["other"] = " "
-      nw = cols - 39; if (nw < 20) nw = 20        # name fills the width: 2 pointer + 14 target + icon + score + 10 model + age + spaces
+      nw = cols - 44; if (nw < 20) nw = 20        # name fills the width: 2 pointer + 14 target + icon + score + 10 model + 4 ctx + age + spaces
     }
+    function kt(n) { return n == "" ? "" : n >= 999500 ? sprintf("%.1fM", n / 1e6) : n >= 1000 ? int((n + 500) / 1000) "k" : n }
     function age(t,  d) { d = now - t; if (d < 60) return d "s"; if (d < 3600) return int(d/60) "m"; if (d < 86400) return int(d/3600) "h"; return int(d/86400) "d" }
     {
       vis = $1; act = $2; win = $3; name = $4; s = st[win]; if (s == "") s = "other"
@@ -103,11 +114,12 @@ list() {   # $1 = filter: all|ask|busy|wait|idle|model|m:<model> (model = cycle 
       split(win, p, ":")
       v = (win in sc) ? sc[win] : " "; v = (sc[win] + 0 >= 7) ? "\033[1;35m" v "\033[0m" : "\033[2m" v "\033[0m"   # bold = Haiku says 7+
       u = (win in up) ? up[win] : act   # recency: last transcript message, else last screen output
-      row = sprintf("\033[%dm%-14s\033[0m %s %s %-" nw "." nw "s \033[38;5;111m%-10.10s\033[0m %5s", col[p[1]], win, icon[s], v, name, md[win], age(key == "r" ? u : act))
+      row = sprintf("\033[%dm%-14s\033[0m %s %s %-" nw "." nw "s \033[38;5;111m%-10.10s\033[0m \033[2m%4s\033[0m %5s", col[p[1]], win, icon[s], v, name, md[win], kt(cx[win]), age(key == "r" ? u : act))
       if (win == cur) row = "\033[2m" row "\033[0m"   # current window: dimmed, natural position
       if (key == "r") k1 = u
       else if (key == "s") k1 = (win in sc) ? sc[win] : -1
       else if (key == "m") { m = md[win]; k1 = m ~ /^fable/ ? 6 : m ~ /^opus/ ? 5 : m ~ /^sonnet/ ? 4 : m ~ /^haiku/ ? 3 : m != "" ? 2 : 1 }
+      else if (key == "c") k1 = (win in cx) ? cx[win] : -1
       else k1 = (s == "ask" ? 1 : 0)   # last visit (default): needs-you first
       print k1, vis, act, win, row   # ties: last visited, then last output
     }' | sort -t"$(printf '\t')" -k1,1nr -k2,2nr -k3,3nr | cut -f4- | if [[ $k == *- ]]; then tac; else cat; fi
@@ -122,15 +134,16 @@ setsid -f bash -c '"$0" >/dev/null 2>&1; curl -s -m 2 -X POST "localhost:$1" -d 
 sel=$(fzf <<<"$rows" --listen="$port" --ansi --color=gutter:-1 "${start[@]}" --delimiter='\t' --with-nth=2 --layout=reverse --no-sort --tiebreak=index --cycle \
         --prompt='window> ' --header='alt-n ask  alt-b busy  alt-w wait  alt-i idle  alt-m model  alt-a all  ctrl-x kill  ctrl-n new  ctrl-b w sort' \
         --preview "$self --preview {1}" --preview-window=down:33%:nowrap:follow --preview-label="$(label)" \
-        --bind "start:${pos}unbind(w,l,r,m,s)" \
+        --bind "start:${pos}unbind(w,l,r,m,s,c)" \
         --bind "ctrl-b:backward-char+rebind(w)+execute-silent(echo 1 > \"\$MODEF\")" \
-        --bind "w:unbind(w)+rebind(l,r,m,s)+change-preview(bash -c menu)+change-preview-label( sort )" \
-        --bind "change:unbind(w,l,r,m,s)+execute-silent(: > \"\$MODEF\")+change-preview($self --preview {1})+transform-preview-label(bash -c label)" \
+        --bind "w:unbind(w)+rebind(l,r,m,s,c)+change-preview(bash -c menu)+change-preview-label( sort )" \
+        --bind "change:unbind(w,l,r,m,s,c)+execute-silent(: > \"\$MODEF\")+change-preview($self --preview {1})+transform-preview-label(bash -c label)" \
         --bind "esc:execute-silent(bash -c cancelkey)" --bind "ctrl-g:execute-silent(bash -c cancelkey)" \
-        --bind "l:execute-silent(bash -c 'sortset l'; : > \"\$MODEF\")+reload(bash -c 'list -')+unbind(l,r,m,s)+change-preview($self --preview {1})+transform-preview-label(bash -c label)" \
-        --bind "r:execute-silent(bash -c 'sortset r'; : > \"\$MODEF\")+reload(bash -c 'list -')+unbind(l,r,m,s)+change-preview($self --preview {1})+transform-preview-label(bash -c label)" \
-        --bind "m:execute-silent(bash -c 'sortset m'; : > \"\$MODEF\")+reload(bash -c 'list -')+unbind(l,r,m,s)+change-preview($self --preview {1})+transform-preview-label(bash -c label)" \
-        --bind "s:execute-silent(bash -c 'sortset s'; : > \"\$MODEF\")+reload(bash -c 'list -')+unbind(l,r,m,s)+change-preview($self --preview {1})+transform-preview-label(bash -c label)" \
+        --bind "l:execute-silent(bash -c 'sortset l'; : > \"\$MODEF\")+reload(bash -c 'list -')+unbind(l,r,m,s,c)+change-preview($self --preview {1})+transform-preview-label(bash -c label)" \
+        --bind "r:execute-silent(bash -c 'sortset r'; : > \"\$MODEF\")+reload(bash -c 'list -')+unbind(l,r,m,s,c)+change-preview($self --preview {1})+transform-preview-label(bash -c label)" \
+        --bind "m:execute-silent(bash -c 'sortset m'; : > \"\$MODEF\")+reload(bash -c 'list -')+unbind(l,r,m,s,c)+change-preview($self --preview {1})+transform-preview-label(bash -c label)" \
+        --bind "s:execute-silent(bash -c 'sortset s'; : > \"\$MODEF\")+reload(bash -c 'list -')+unbind(l,r,m,s,c)+change-preview($self --preview {1})+transform-preview-label(bash -c label)" \
+        --bind "c:execute-silent(bash -c 'sortset c'; : > \"\$MODEF\")+reload(bash -c 'list -')+unbind(l,r,m,s,c)+change-preview($self --preview {1})+transform-preview-label(bash -c label)" \
         --bind "ctrl-x:execute-silent(tmux kill-window -t {1})+reload(bash -c 'list all')" \
         --bind "ctrl-n:execute-silent($self --new {1})+abort") || exit 0
 tmux switch-client "${C[@]}" -t "${sel%%	*}"

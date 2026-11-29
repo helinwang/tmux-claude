@@ -8,7 +8,7 @@
 #   @tmux_claude_key_last  b    jump to previously visited window (across sessions)
 #   @tmux_claude_key_tree  W    native choose-tree without duplicated title
 #   @tmux_claude_rename    on   window name = Claude Code task title
-#   @tmux_claude_status    off  color status-bar windows by state (red needs you, yellow busy, cyan waiting on a background agent/shell), counts on the right
+#   @tmux_claude_status    off  color status-bar windows by state (red needs you, yellow busy, cyan waiting on a background agent/shell), current window's context size + counts on the right
 #   @tmux_claude_persist   off  snapshot named sessions; `tmux new -As NAME` after a reboot restores NAME (see README)
 dir=$(cd "$(dirname "$0")" && pwd)
 opt() { local v; v=$(tmux show -gqv "$1"); printf '%s' "${v:-$2}"; }
@@ -35,7 +35,7 @@ if [ "$(opt @tmux_claude_status off)" = on ]; then
   tmux set -g window-status-format '#{?#{==:#{@state},ask},#[fg=white#,bg=red],}#{?#{==:#{@state},busy},#[fg=black#,bg=yellow],}#{?#{==:#{@state},wait},#[fg=black#,bg=cyan],}#I:#{=14:window_name}#{?window_flags,#{window_flags}, }#[default]'
   tmux set -g window-status-current-format '#{?#{==:#{@state},ask},#[fg=white#,bg=red],#{?#{==:#{@state},busy},#[fg=black#,bg=yellow],#{?#{==:#{@state},wait},#[fg=black#,bg=cyan],#[reverse]}}}#[bold]#I:#{=14:window_name}#{?window_flags,#{window_flags}, }#[default]'   # same colors as other windows so the counts add up; bold + reverse-when-plain marks it current
   tmux set -g window-status-current-style default
-  tmux set -g status-right-length 60
-  tmux set -g status-right "#($dir/bin/tmux-claude-state --set --counts${persist:+$persist >/dev/null})"   # status refresh doubles as periodic snapshot
+  tmux set -g status-right-length 70
+  tmux set -g status-right "#[fg=colour111]#($dir/bin/tmux-claude-ctx #{@claude_session})#[default] #($dir/bin/tmux-claude-state --set --counts${persist:+$persist >/dev/null})"   # current window's context size, then counts; status refresh doubles as periodic snapshot
 fi
 exit 0

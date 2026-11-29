@@ -8,9 +8,9 @@ over all of them: fuzzy switch, grep every scrollback, jump back.
 Everything except the busy/idle detection is plain tmux and works for any window.
 
 - **`prefix w`** – fuzzy window picker (think `ivy-switch-buffer`). Type to narrow, Enter to jump.
-  Rows show session, what Claude is doing (`●` busy, `◐` waiting on a background agent or shell, `○` idle, `?` needs you), task name, model (`opus-5.5`, `fable-5.2`, … from the window's Claude transcript), and age.
+  Rows show session, what Claude is doing (`●` busy, `◐` waiting on a background agent or shell, `○` idle, `?` needs you), task name, model (`opus-5.5`, `fable-5.2`, … from the window's Claude transcript), context size (`89k`, tokens in the window now, the number `/context` shows), and age.
   Windows waiting on a question (`?`) come first, the rest by last visited; the current window is dimmed and starts under the cursor, so Enter alone just closes the picker. Filter with `alt-n` / `alt-b` / `alt-w` / `alt-i` / `alt-a`; `alt-m` cycles through the models in use (or just type `fable`),
-  `ctrl-b w` opens a sort menu in the preview pane: `l` last visited (default), `r` recency (last message in the Claude session), `m` model (fable, opus, sonnet, haiku), `s` Haiku score; picking the current sort again reverses it and the choice sticks across opens; `esc` (or `ctrl-g`, no tmux escape delay) cancels the menu,
+  `ctrl-b w` opens a sort menu in the preview pane: `l` last visited (default), `r` recency (last message in the Claude session), `m` model (fable, opus, sonnet, haiku), `s` Haiku score, `c` context size; picking the current sort again reverses it and the choice sticks across opens; `esc` (or `ctrl-g`, no tmux escape delay) cancels the menu,
   kill with `ctrl-x`, `ctrl-n` opens a new window in the highlighted window's directory and starts `claude`.
 - **`prefix g`** – grep the scrollback of *every* pane at once (think `multi-occur` / `counsel-rg`).
   Live results with context preview. Enter jumps to that window and scrolls to the line.
@@ -75,7 +75,7 @@ Set before the `run-shell` / `@plugin` line.
 | `@tmux_claude_key_last` | `b`     | previously visited window                                              |
 | `@tmux_claude_key_tree` | `W`     | native `choose-tree`, with the duplicated title suffix removed         |
 | `@tmux_claude_rename`   | `on`    | window name follows the pane title                                     |
-| `@tmux_claude_status`   | `off`   | rewrite `window-status-format` / `status-right` with states and counts |
+| `@tmux_claude_status`   | `off`   | rewrite `window-status-format` / `status-right` with states, counts, and the current window's context size |
 | `@tmux_claude_persist`  | `off`   | snapshot named sessions and restore them by name, see below              |
 
 Environment: `TMUX_CLAUDE_GREP_LINES` (default 5000) lines of scrollback per pane for `prefix g`.
