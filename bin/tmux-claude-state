@@ -18,7 +18,7 @@ set_opt=0; counts=0
 for a in "$@"; do case $a in --set) set_opt=1;; --counts) counts=1;; esac; done
 cap=()
 while IFS=$'\t' read -r win wid; do
-  cap+=(display -p -t "$wid" "$(printf '\001')$win	$wid" \; capture-pane -p -t "$wid" \;)
+  cap+=(display -p -t "$wid" $'\001'"$win	$wid" \; capture-pane -p -t "$wid" \;)   # $'\001', not $(printf): no fork per window
 done < <(tmux list-windows -a -F '#{session_name}:#{window_index}	#{window_id}')
 [ ${#cap[@]} -gt 0 ] || exit 0
 out=$(tmux "${cap[@]::${#cap[@]}-1}" 2>/dev/null | awk -v set_opt=$set_opt -v counts=$counts '
@@ -49,5 +49,6 @@ out=$(tmux "${cap[@]::${#cap[@]}-1}" 2>/dev/null | awk -v set_opt=$set_opt -v co
   }')
 head=${out%%$'\n\002'*}
 printf '%s' "$head"; [ -z "$head" ] || [ $counts = 1 ] || echo
-case $out in *$'\n\002'*) tmux ${out##*$'\n\002'};; esac   # one tmux call; unquoted so each word and each ";" separator is its own argv
+exec >&-   # readers (the picker) see EOF now; the @state writes below take ~30 ms more on 185 windows
+[ ${#head} -lt ${#out} ] && tmux ${out:${#head}+2}   # one tmux call; unquoted so each word and each ";" separator is its own argv
 exit 0

@@ -63,9 +63,9 @@ export STATEF=$(mktemp) MODEF=$(mktemp) MODELF=$(mktemp) MCYCF=$(mktemp) FILTF=$
 export SORTF=${XDG_CACHE_HOME:-$HOME/.cache}/tmux-claude/sort   # sort key l|r|m|s, "-" appended when reversed; kept across opens
 grep -qxE '[lrmsc]-?' "$SORTF" 2>/dev/null || { mkdir -p "${SORTF%/*}"; echo l > "$SORTF"; }
 export SCOREF=${XDG_CACHE_HOME:-$HOME/.cache}/tmux-claude/scores   # written by tmux-claude-score (Haiku); stale is fine
-"$here/tmux-claude-state" --set > "$STATEF" &   # in parallel with models (state is the slow one)
+"$here/tmux-claude-state" --set | cat > "$STATEF" &   # in parallel with models (state is the slow one); cat ends at its EOF, before the @state writes
 models | sed -e 's/\tclaude-/\t/' -e 's/-\([0-9]\{1,2\}\)-\([0-9]\{1,2\}\)\(-[0-9]\{8\}\)\{0,1\}$/-\1.\2/' > "$MODELF"   # claude-opus-5-5 -> opus-5.5
-wait   # state scan ran alongside the model lookup
+wait $!   # state scan ran alongside the model lookup
 [ -s "$UPDF.raw" ] && paste <(cut -f1 "$UPDF.raw") <(cut -f2 "$UPDF.raw" | date -f - +%s) > "$UPDF"; rm -f "$UPDF.raw"   # ISO -> epoch in one fork
 export CUR=$cur SESSIONS=$(tmux list-sessions -F '#S' | tr '\n' ' ') COLS=$(tput cols)   # list() runs in fzf reload subshells
 
@@ -105,6 +105,7 @@ list() {   # $1 = filter: all|ask|busy|wait|idle|model|m:<model> (model = cycle 
       icon["ask"] = "\033[1;31m?\033[0m"; icon["busy"] = "\033[33m●\033[0m"; icon["wait"] = "\033[36m◐\033[0m"; icon["idle"] = "○"; icon["saved"] = "⏸"; icon["other"] = " "
       nw = cols - 44; if (nw < 20) nw = 20        # name fills the width: 2 pointer + 14 target + icon + score + 10 model + 4 ctx + age + spaces
     }
+    function cc(n) { return n >= 400000 ? "\033[1;31m" : n >= 250000 ? "\033[33m" : "\033[2m" }   # ctx: red 400k+, yellow 250k+, else dim
     function kt(n) { return n == "" ? "" : n >= 999500 ? sprintf("%.1fM", n / 1e6) : n >= 1000 ? int((n + 500) / 1000) "k" : n }
     function age(t,  d) { d = now - t; if (d < 60) return d "s"; if (d < 3600) return int(d/60) "m"; if (d < 86400) return int(d/3600) "h"; return int(d/86400) "d" }
     {
@@ -114,7 +115,7 @@ list() {   # $1 = filter: all|ask|busy|wait|idle|model|m:<model> (model = cycle 
       split(win, p, ":")
       v = (win in sc) ? sc[win] : " "; v = (sc[win] + 0 >= 7) ? "\033[1;35m" v "\033[0m" : "\033[2m" v "\033[0m"   # bold = Haiku says 7+
       u = (win in up) ? up[win] : act   # recency: last transcript message, else last screen output
-      row = sprintf("\033[%dm%-14s\033[0m %s %s %-" nw "." nw "s \033[38;5;111m%-10.10s\033[0m \033[2m%4s\033[0m %5s", col[p[1]], win, icon[s], v, name, md[win], kt(cx[win]), age(key == "r" ? u : act))
+      row = sprintf("\033[%dm%-14s\033[0m %s %s %-" nw "." nw "s \033[38;5;111m%-10.10s\033[0m %s%4s\033[0m %5s", col[p[1]], win, icon[s], v, name, md[win], cc(cx[win]), kt(cx[win]), age(key == "r" ? u : act))
       if (win == cur) row = "\033[2m" row "\033[0m"   # current window: dimmed, natural position
       if (key == "r") k1 = u
       else if (key == "s") k1 = (win in sc) ? sc[win] : -1

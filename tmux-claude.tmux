@@ -36,6 +36,6 @@ if [ "$(opt @tmux_claude_status off)" = on ]; then
   tmux set -g window-status-current-format '#{?#{==:#{@state},ask},#[fg=white#,bg=red],#{?#{==:#{@state},busy},#[fg=black#,bg=yellow],#{?#{==:#{@state},wait},#[fg=black#,bg=cyan],#[reverse]}}}#[bold]#I:#{=14:window_name}#{?window_flags,#{window_flags}, }#[default]'   # same colors as other windows so the counts add up; bold + reverse-when-plain marks it current
   tmux set -g window-status-current-style default
   tmux set -g status-right-length 70
-  tmux set -g status-right "#[fg=colour111]#($dir/bin/tmux-claude-ctx #{@claude_session})#[default] #($dir/bin/tmux-claude-state --set --counts${persist:+$persist >/dev/null})"   # current window's context size, then counts; status refresh doubles as periodic snapshot
+  tmux set -g status-right "#($dir/bin/tmux-claude-ctx #{@claude_session}) #($dir/bin/tmux-claude-state --set --counts${persist:+$persist >/dev/null})"   # current window's context size, then counts; status refresh doubles as periodic snapshot
 fi
 exit 0
