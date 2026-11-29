@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ivy-style window switcher. Type to narrow, Enter to jump.
-# Rows: session:idx  state-icon  name  model  age (model = last one in the window's Claude transcript: API model id, or a later /model switch).  ⏸ = restored placeholder (Enter in it resumes Claude).  Order: needs-you (?) first, then last visited (@visited); ctrl-b w opens a sort menu in the preview pane (l last visited, r recency = last message in the Claude transcript, m model fable/opus/sonnet/haiku, s score; picking the current sort again reverses it; esc closes the menu). The score column is Haiku's 0-9 attention score (tmux-claude-score, refreshed in the background on open, a window is scored once its screen settles), bold = 7+. Current window is dimmed
+# Rows: session:idx  state-icon  name  model  age (model = last one in the window's Claude transcript: API model id, or a later /model switch).  ⏸ = restored placeholder (Enter in it resumes Claude).  Order: needs-you (?) first, then last visited (@visited); ctrl-b w opens a sort menu in the preview pane (l last visited, r recency = last message in the Claude transcript, m model fable/opus/sonnet/haiku, s score; picking the current sort again reverses it, and the choice is kept for the next open; esc or ctrl-g after ctrl-b or in the menu cancels instead of closing the picker). The score column is Haiku's 0-9 attention score (tmux-claude-score, refreshed in the background on open, a window is scored once its screen settles), bold = 7+. Current window is dimmed
 # and the cursor starts on it, so Enter with no typing just closes the picker.
 # Keys: alt-n needs-you, alt-b busy, alt-i idle, alt-w waiting, alt-m cycle model, alt-a all, ctrl-b w sort menu, ctrl-x kill, ctrl-n new window (same dir, runs claude).
 # usage: tmux-claude-win            popup picker
@@ -50,8 +50,9 @@ models() {   # print "session:idx<TAB>model" for windows whose active pane runs 
     END { out() }'
 }
 
-export STATEF=$(mktemp) MODELF=$(mktemp) MCYCF=$(mktemp) FILTF=$(mktemp) UPDF=$(mktemp) SORTF=$(mktemp); trap 'rm -f "$STATEF" "$MODELF" "$MCYCF" "$FILTF" "$UPDF" "$SORTF"' EXIT
-echo l > "$SORTF"   # sort key l|r|m|s, then "-" when reversed
+export STATEF=$(mktemp) MODEF=$(mktemp) MODELF=$(mktemp) MCYCF=$(mktemp) FILTF=$(mktemp) UPDF=$(mktemp); trap 'rm -f "$STATEF" "$MODEF" "$MODELF" "$MCYCF" "$FILTF" "$UPDF"' EXIT   # MODEF non-empty = after ctrl-b / in the sort menu (esc cancels it)
+export SORTF=${XDG_CACHE_HOME:-$HOME/.cache}/tmux-claude/sort   # sort key l|r|m|s, "-" appended when reversed; kept across opens
+grep -qxE '[lrms]-?' "$SORTF" 2>/dev/null || { mkdir -p "${SORTF%/*}"; echo l > "$SORTF"; }
 export SCOREF=${XDG_CACHE_HOME:-$HOME/.cache}/tmux-claude/scores   # written by tmux-claude-score (Haiku); stale is fine
 "$here/tmux-claude-state" --set > "$STATEF" &   # in parallel with models (state is the slow one)
 models | sed -e 's/\tclaude-/\t/' -e 's/-\([0-9]\{1,2\}\)-\([0-9]\{1,2\}\)\(-[0-9]\{8\}\)\{0,1\}$/-\1.\2/' > "$MODELF"   # claude-opus-5-5 -> opus-5.5
@@ -62,9 +63,13 @@ export CUR=$cur SESSIONS=$(tmux list-sessions -F '#S' | tr '\n' ' ') COLS=$(tput
 sortname() { case $1 in r) echo recency;; m) echo model;; s) echo score;; *) echo 'last visit';; esac; }
 label() { local k; k=$(cat "$SORTF"); printf ' sort: %s %s ' "$(sortname "${k%-}")" "$([[ $k == *- ]] && echo '↑' || echo '↓')"; }
 sortset() { local k; k=$(cat "$SORTF"); if [ "${k%-}" = "$1" ]; then [[ $k == *- ]] && k=$1 || k=$1-; else k=$1; fi; echo "$k" > "$SORTF"; }   # same key again = reverse
+cancelkey() {   # esc / ctrl-g: leave the ctrl-b / sort-menu state if in it, else close the picker (unbound esc would do nothing)
+  local a=abort; [ -s "$MODEF" ] && { : > "$MODEF"; a="unbind(w,l,r,m,s)+change-preview($SELF --preview {1})+transform-preview-label(bash -c label)"; }
+  curl -s -m 1 -X POST "localhost:$PORT" -d "$a" >/dev/null 2>&1 &   # async: fzf is blocked in this execute-silent
+}
 menu() {   # the sort menu, shown in the preview pane
   local k c; k=$(cat "$SORTF")
-  printf '\033[1msort by\033[0m   (again = reverse, esc = close)\n\n'
+  printf '\033[1msort by\033[0m   (again = reverse, esc / ctrl-g = close)\n\n'
   for c in l r m s; do
     printf '  \033[1;33m%s\033[0m  %-11s %s\n' "$c" "$(sortname $c)" "$([ "${k%-}" = $c ] && { [[ $k == *- ]] && echo '↑' || echo '↓'; })"
   done
@@ -107,31 +112,25 @@ list() {   # $1 = filter: all|ask|busy|wait|idle|model|m:<model> (model = cycle 
       print k1, vis, act, win, row   # ties: last visited, then last output
     }' | sort -t"$(printf '\t')" -k1,1nr -k2,2nr -k3,3nr | cut -f4- | if [[ $k == *- ]]; then tac; else cat; fi
 }
-export -f list sortname label sortset menu
+export -f list sortname label sortset menu cancelkey
 rows=$(list all)
 n=$(awk -F'\t' -v c="$cur" '$1==c {print NR; exit}' <<<"$rows")
 start=(); pos=; [ "${n:-1}" -gt 1 ] && { start=(--sync); pos="pos($n)+"; }   # cursor on the current window
-port=$((20000 + RANDOM % 20000))   # fzf --listen: the score refresh below pushes a reload when it finishes
+export PORT=$((20000 + RANDOM % 20000)) SELF=$self; port=$PORT   # fzf --listen: the score refresh below pushes a reload when it finishes
 setsid -f bash -c '"$0" >/dev/null 2>&1; curl -s -m 2 -X POST "localhost:$1" -d "reload(bash -c '\''list -'\'')" >/dev/null 2>&1' \
   "$here/tmux-claude-score" "$port" </dev/null >/dev/null 2>&1   # no fd on the popup pty, else the popup stays up until the refresh ends
 sel=$(fzf <<<"$rows" --listen="$port" --ansi --color=gutter:-1 "${start[@]}" --delimiter='\t' --with-nth=2 --layout=reverse --no-sort --tiebreak=index --cycle \
         --prompt='window> ' --header='alt-n ask  alt-b busy  alt-w wait  alt-i idle  alt-m model  alt-a all  ctrl-x kill  ctrl-n new  ctrl-b w sort' \
         --preview "$self --preview {1}" --preview-window=down:33%:nowrap:follow --preview-label="$(label)" \
-        --bind "start:${pos}unbind(w,l,r,m,s,esc)" \
-        --bind "ctrl-b:backward-char+rebind(w)" \
-        --bind "w:unbind(w)+rebind(l,r,m,s,esc)+change-preview(bash -c menu)+change-preview-label( sort )" \
-        --bind "change:unbind(w,l,r,m,s,esc)+change-preview($self --preview {1})+transform-preview-label(bash -c label)" \
-        --bind "esc:unbind(l,r,m,s,esc)+change-preview($self --preview {1})+transform-preview-label(bash -c label)" \
-        --bind "alt-n:change-prompt(needs you> )+reload(bash -c 'list ask')" \
-        --bind "alt-b:change-prompt(busy> )+reload(bash -c 'list busy')" \
-        --bind "alt-i:change-prompt(idle> )+reload(bash -c 'list idle')" \
-        --bind "alt-w:change-prompt(waiting> )+reload(bash -c 'list wait')" \
-        --bind "alt-m:change-prompt(model> )+reload(bash -c 'list model')" \
-        --bind "alt-a:change-prompt(window> )+reload(bash -c 'list all')" \
-        --bind "l:execute-silent(bash -c 'sortset l')+reload(bash -c 'list -')+unbind(l,r,m,s,esc)+change-preview($self --preview {1})+transform-preview-label(bash -c label)" \
-        --bind "r:execute-silent(bash -c 'sortset r')+reload(bash -c 'list -')+unbind(l,r,m,s,esc)+change-preview($self --preview {1})+transform-preview-label(bash -c label)" \
-        --bind "m:execute-silent(bash -c 'sortset m')+reload(bash -c 'list -')+unbind(l,r,m,s,esc)+change-preview($self --preview {1})+transform-preview-label(bash -c label)" \
-        --bind "s:execute-silent(bash -c 'sortset s')+reload(bash -c 'list -')+unbind(l,r,m,s,esc)+change-preview($self --preview {1})+transform-preview-label(bash -c label)" \
+        --bind "start:${pos}unbind(w,l,r,m,s)" \
+        --bind "ctrl-b:backward-char+rebind(w)+execute-silent(echo 1 > \"\$MODEF\")" \
+        --bind "w:unbind(w)+rebind(l,r,m,s)+change-preview(bash -c menu)+change-preview-label( sort )" \
+        --bind "change:unbind(w,l,r,m,s)+execute-silent(: > \"\$MODEF\")+change-preview($self --preview {1})+transform-preview-label(bash -c label)" \
+        --bind "esc:execute-silent(bash -c cancelkey)" --bind "ctrl-g:execute-silent(bash -c cancelkey)" \
+        --bind "l:execute-silent(bash -c 'sortset l'; : > \"\$MODEF\")+reload(bash -c 'list -')+unbind(l,r,m,s)+change-preview($self --preview {1})+transform-preview-label(bash -c label)" \
+        --bind "r:execute-silent(bash -c 'sortset r'; : > \"\$MODEF\")+reload(bash -c 'list -')+unbind(l,r,m,s)+change-preview($self --preview {1})+transform-preview-label(bash -c label)" \
+        --bind "m:execute-silent(bash -c 'sortset m'; : > \"\$MODEF\")+reload(bash -c 'list -')+unbind(l,r,m,s)+change-preview($self --preview {1})+transform-preview-label(bash -c label)" \
+        --bind "s:execute-silent(bash -c 'sortset s'; : > \"\$MODEF\")+reload(bash -c 'list -')+unbind(l,r,m,s)+change-preview($self --preview {1})+transform-preview-label(bash -c label)" \
         --bind "ctrl-x:execute-silent(tmux kill-window -t {1})+reload(bash -c 'list all')" \
         --bind "ctrl-n:execute-silent($self --new {1})+abort") || exit 0
 tmux switch-client "${C[@]}" -t "${sel%%	*}"
