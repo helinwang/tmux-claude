@@ -17,9 +17,9 @@ Everything except the busy/idle detection is plain tmux and works for any window
   Live results with context preview. Enter jumps to that window and scrolls to the line.
 - **`prefix b`** – back to the previously visited window, across sessions.
 - **Window names = Claude's task title.** Claude Code writes the task summary into the pane title;
-  tmux-claude makes the window name follow it, so the status bar and every native tmux picker show
+  tmux-claude makes the window name follow it, so every native tmux picker shows
   "Fix flaky upload test" instead of `claude`.
-- **Optional status bar**: windows that need you red, busy yellow, waiting cyan. Right side shows
+- **Optional status bar**: current window's context size, then
   per-state counts: `●` busy (yellow), `◐` waiting on a background agent/shell/monitor (cyan), `○` idle,
   `⏸` restored and waiting for Enter, `?` needs you (red, rightmost).
 - **Optional persistence**: named sessions survive a reboot or a dead tmux server. `tmux new -As NAME`
@@ -76,7 +76,8 @@ Set before the `run-shell` / `@plugin` line.
 | `@tmux_claude_key_last` | `b`     | previously visited window                                              |
 | `@tmux_claude_key_tree` | `W`     | native `choose-tree`, with the duplicated title suffix removed         |
 | `@tmux_claude_rename`   | `on`    | window name follows the pane title                                     |
-| `@tmux_claude_status`   | `off`   | rewrite `window-status-format` / `status-right` with states, counts, and the current window's context size |
+| `@tmux_claude_status`   | `off`   | rewrite `window-status-format` / `status-right` with states, counts, and the current window's context size; hides the window list and session name |
+| `@tmux_claude_status_style` | `fg=colour232,bg=colour252` | `status-style` applied with the status bar (high contrast on light or dark themes); `none` keeps yours |
 | `@tmux_claude_persist`  | `off`   | snapshot named sessions and restore them by name, see below              |
 
 Environment: `TMUX_CLAUDE_GREP_LINES` (default 5000) lines of scrollback per pane for `prefix g`.

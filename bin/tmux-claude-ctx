@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Context size of a Claude session, as `/context` counts it (within ~1%): the last reply's
 # input + cache-write + cache-read + output tokens, read from the transcript tail.
-# usage: tmux-claude-ctx SESSION_ID     prints e.g. "ctx 80k" in tmux style (yellow 250k+, red 400k+), nothing if unknown
+# usage: tmux-claude-ctx SESSION_ID     prints e.g. "ctx 80k" in tmux style (orange 250k+, red 400k+), nothing if unknown
 #                                       (status-right: #{@claude_session})
 [ -n "$1" ] || exit 0
 for f in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/"$1".jsonl; do
@@ -12,7 +12,7 @@ for f in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/"$1".jsonl; do
       sub(/.*"usage":\{/, "", u); n = 0   # last usage object: content strings before it are JSON-escaped, so no false matches
       split("input_tokens cache_creation_input_tokens cache_read_input_tokens output_tokens", k, " ")
       for (i = 1; i <= 4; i++) if (match(u, "\"" k[i] "\":[0-9]+")) n += substr(u, RSTART + length(k[i]) + 3, RLENGTH - length(k[i]) - 3)
-      printf "#[fg=%s]ctx %s#[default]\n", (n >= 400000 ? "red,bold" : n >= 250000 ? "yellow" : "colour111"), (n >= 999500 ? sprintf("%.1fM", n / 1e6) : n >= 1000 ? int((n + 500) / 1000) "k" : n)
+      printf "#[fg=%s]ctx %s#[default]\n", (n >= 400000 ? "colour160,bold" : n >= 250000 ? "colour130,bold" : "default"), (n >= 999500 ? sprintf("%.1fM", n / 1e6) : n >= 1000 ? int((n + 500) / 1000) "k" : n)
     }'
   exit 0
 done

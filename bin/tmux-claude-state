@@ -44,7 +44,7 @@ out=$(tmux "${cap[@]::${#cap[@]}-1}" 2>/dev/null | awk -v set_opt=$set_opt -v co
   { L[n++] = $0 }
   END {
     flush()
-    if (counts) printf "#[fg=black,bg=yellow] ●%d #[default] #[fg=black,bg=cyan] ◐%d #[default] ○%d%s #[fg=white,bg=red] ?%d #[default]\n", cnt["busy"], cnt["wait"], cnt["idle"], cnt["saved"] ? sprintf(" ⏸%d", cnt["saved"]) : "", cnt["ask"]
+    if (counts) printf "#[fg=colour232,bg=colour220] ●%d #[default] #[fg=colour232,bg=colour81] ◐%d #[default] ○%d%s #[fg=colour231,bg=colour160,bold] ?%d #[default]\n", cnt["busy"], cnt["wait"], cnt["idle"], cnt["saved"] ? sprintf(" ⏸%d", cnt["saved"]) : "", cnt["ask"]
     if (set_opt) print "\002" setcmd
   }')
 head=${out%%$'\n\002'*}
