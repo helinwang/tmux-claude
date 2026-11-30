@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Handoff + compact + reload, typed into a Claude Code pane by tmux (no model-side skill, no extra tokens):
+#   1. type the handoff message, wait for the turn to finish
+#   2. type /compact, wait for it to finish
+#   3. type the resume message
+# usage: tmux-claude-compact TARGET      (window or pane; picker ctrl-b w, c runs it detached)
+# env TMUX_CLAUDE_CLIENT=<client tty> = where status messages show.
+# Messages: @tmux_claude_handoff_msg, @tmux_claude_resume_msg. Aborts on a prompt that needs you (ask) or timeout.
+pane=${1:?target window/pane}
+dir=$(cd "$(dirname "$0")" && pwd)
+opt() { local v; v=$(tmux show -gqv "$1"); printf '%s' "${v:-$2}"; }
+handoff=$(opt @tmux_claude_handoff_msg "write handoff before compact")
+resume=$(opt @tmux_claude_resume_msg "read handoff, we just did compact")
+win=$(tmux display -p -t "$pane" '#{session_name}:#{window_index}')
+say() { tmux display ${TMUX_CLAUDE_CLIENT:+-c "$TMUX_CLAUDE_CLIENT"} "compact $win: $*" 2>/dev/null; }
+state() { "$dir/tmux-claude-state" | awk -F'\t' -v w="$win" '$1 == w { print $2 }'; }
+
+type_msg() {   # literal text, then Enter separately so the TUI does not treat it as one paste
+  tmux send-keys -t "$pane" -l "$1"; sleep 0.3; tmux send-keys -t "$pane" Enter
+}
+
+wait_done() {   # $1 = what; wait to see it start (busy), then idle. Timeout 30 min.
+  local s started=0 t=0
+  while [ $t -lt 1800 ]; do
+    sleep 1; t=$((t + 1)); s=$(state)
+    case $s in
+      busy|wait) started=1 ;;
+      ask)  say "$1: needs you, stopped"; exit 1 ;;
+      idle) [ $started = 1 ] && { sleep 1; [ "$(state)" = idle ] && return 0; }
+            [ $t -ge 20 ] && return 0 ;;   # never saw busy (very fast turn): accept after 20 s idle
+      *)    ;;   # other: transient redraw (compact screen), keep waiting
+    esac
+  done
+  say "$1: timeout"; exit 1
+}
+
+[ "$(state)" = idle ] || { say "pane not idle, not started"; exit 1; }
+type_msg "$handoff";  wait_done handoff
+type_msg "/compact";  wait_done compact
+type_msg "$resume"
+say "done"
