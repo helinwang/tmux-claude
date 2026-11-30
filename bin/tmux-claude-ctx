@@ -1,14 +1,20 @@
 #!/usr/bin/env bash
 # Context size of a Claude session, as `/context` counts it (within ~1%): the last reply's
 # input + cache-write + cache-read + output tokens, read from the transcript tail.
-# usage: tmux-claude-ctx SESSION_ID     prints e.g. "ctx 80k" in tmux style (orange 250k+, red 400k+), nothing if unknown
+# Also the model (last claude-* id in the transcript, or a later /model switch), e.g. "opus-5.5 ctx 80k".
+# usage: tmux-claude-ctx SESSION_ID     prints e.g. "opus-5.5 ctx 80k" in tmux style (orange 250k+, red 400k+), nothing if unknown
 #                                       (status-right: #{@claude_session})
 [ -n "$1" ] || exit 0
 for f in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/"$1".jsonl; do
   [ -f "$f" ] && tail -c 262144 "$f" | awk '
     /"type":"assistant"/ && /"usage":\{"input_tokens":/ { u = $0 }
+    /"content":"<local-command-stdout>Set model to `[A-Za-z]+ [0-9.]+`/ {   # /model switch: show it before the next reply
+      match($0, /Set model to `[^`]*`/); v = tolower(substr($0, RSTART + 14, RLENGTH - 15)); gsub(/[ .]/, "-", v); m = "claude-" v; next }
+    { s = $0; while (match(s, /"model":"claude-[^"]*"/)) { m = substr(s, RSTART + 9, RLENGTH - 10); s = substr(s, RSTART + RLENGTH) } }
     END {
-      if (u == "") exit
+      sub(/^claude-/, "", m); if (match(m, /-[0-9][0-9]?-[0-9][0-9]?(-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9])?$/)) { v = substr(m, RSTART + 1); sub(/-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]$/, "", v); sub(/-/, ".", v); m = substr(m, 1, RSTART) v }   # claude-opus-5-5 -> opus-5.5
+      if (m != "") printf "#[fg=colour24,bold]%s#[default] ", m
+      if (u == "") { if (m != "") print ""; exit }
       sub(/.*"usage":\{/, "", u); n = 0   # last usage object: content strings before it are JSON-escaped, so no false matches
       split("input_tokens cache_creation_input_tokens cache_read_input_tokens output_tokens", k, " ")
       for (i = 1; i <= 4; i++) if (match(u, "\"" k[i] "\":[0-9]+")) n += substr(u, RSTART + length(k[i]) + 3, RLENGTH - length(k[i]) - 3)

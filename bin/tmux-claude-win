@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # ivy-style window switcher. Type to narrow, Enter to jump.
-# Rows: session:idx  state-icon  name  model  ctx (tokens in context, as /context)  age (model = last one in the window's Claude transcript: API model id, or a later /model switch).  ⏸ = restored placeholder (Enter in it resumes Claude).  Order: needs-you (?) first, then last visited (@visited); ctrl-b w opens a sort menu in the preview pane (l last visited, r recency = last message in the Claude transcript, m model fable/opus/sonnet/haiku, t context size; picking the current sort again reverses it, and the choice is kept for the next open; esc or ctrl-g after ctrl-b or in the menu cancels instead of closing the picker; the menu's action column: c compact = tmux-claude-compact on the highlighted window, detached; u = type /usage there and switch to it). Current window is dimmed
+# Rows: session:idx  state-icon  name  model  ctx (tokens in context, as /context)  age (model = last one in the window's Claude transcript: API model id, or a later /model switch).  ⏸ = restored placeholder (Enter in it resumes Claude).  Order: needs-you (?) first, then last visited (@visited); ctrl-b w opens a sort menu in the preview pane (l last visited, r recency = last message in the Claude transcript, m model fable/opus/sonnet/haiku, t context size; picking the current sort again reverses it, and the choice is kept for the next open; esc or ctrl-g after ctrl-b or in the menu cancels instead of closing the picker; the menu's action column: c compact = tmux-claude-compact on the highlighted window, detached; u = type /usage there and switch to it; n = new-window page: project roots of open and earlier-seen windows keyed q w e ..., the key opens a window there running @tmux_claude_cmd, or @tmux_claude_cmd_alt after f toggles it). Current window is dimmed
 # and the cursor starts on it, so Enter with no typing just closes the picker.
 # Keys: alt-n needs-you, alt-b busy, alt-i idle, alt-w waiting, alt-m cycle model, alt-a all, ctrl-b w sort menu, ctrl-x kill, ctrl-n new window (same dir, runs claude).
 # usage: tmux-claude-win            popup picker
 #        tmux-claude-win --last     jump to previously visited window (global, across sessions)
 #        tmux-claude-win --preview W   (internal) preview helper for fzf
-#        tmux-claude-win --new W       (internal) new window in W's directory, start claude, switch to it
+#        tmux-claude-win --new W       (internal) new window in W's directory, start @tmux_claude_cmd, switch to it
+#        tmux-claude-win --newdir D [1] (internal) same in directory D (1 = @tmux_claude_cmd_alt)
+#        tmux-claude-win --roots       (internal) remember + list project roots
 # env TMUX_CLAUDE_CLIENT=<client tty> pins the client (set by the tmux binding).
 self=$(readlink -f "$0"); here=$(dirname "$self")
 case $TMUX_CLAUDE_CLIENT in ''|*'#{'*) C=();; *) C=(-c "$TMUX_CLAUDE_CLIENT");; esac
@@ -17,13 +19,39 @@ if [ "$1" = --preview ]; then        # $2 = window; screen without trailing blan
   exit 0
 fi
 
-if [ "$1" = --new ]; then            # $2 = window to copy the directory from
-  dir=$(tmux display -p -t "$2" '#{pane_current_path}')
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/tmux-claude
+if [ "$1" = --new ] || [ "$1" = --newdir ]; then   # --new W: W's directory, @tmux_claude_cmd;  --newdir DIR alt: DIR, alt=1 -> @tmux_claude_cmd_alt
+  if [ "$1" = --new ]; then dir=$(tmux display -p -t "$2" '#{pane_current_path}'); else dir=$2; fi
+  cmd=$(tmux show -gqv @tmux_claude_cmd); cmd=${cmd:-claude}
+  [ "$3" = 1 ] && { cmd=$(tmux show -gqv @tmux_claude_cmd_alt); cmd=${cmd:-claude --model fable}; }
   id=$(tmux new-window -P -F '#{window_id}' -t "${cur%%:*}:" -c "$dir")
   sid=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen 2>/dev/null || python3 -c 'import uuid;print(uuid.uuid4())' 2>/dev/null)
-  if [ -n "$sid" ]; then tmux set -p -t "$id" @claude_session "$sid"; tmux send-keys -t "$id" "claude --session-id $sid" Enter
-  else tmux send-keys -t "$id" claude Enter; fi
+  if [ -n "$sid" ]; then tmux set -p -t "$id" @claude_session "$sid"; tmux send-keys -t "$id" "$cmd --session-id $sid" Enter
+  else tmux send-keys -t "$id" "$cmd" Enter; fi
   exec tmux switch-client "${C[@]}" -t "$id"
+fi
+
+if [ "$1" = --roots ]; then   # remember project roots (git toplevel, else the dir) of open windows + persist snapshots in $cache/roots ("epoch<TAB>root");
+  # print "open(1/0)<TAB>root" for every remembered root that still exists, most recently visited first.  $cache/dirroot memoizes dir -> root.
+  mkdir -p "$cache"; touch "$cache/roots" "$cache/dirroot"
+  exec 9>"$cache/.roots.lock"; flock -w 2 9
+  open=$(tmux list-windows -a -F '#{?@visited,#{@visited},#{window_activity}}	#{pane_current_path}')
+  snap=$(cat "${TMUX_CLAUDE_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/tmux-claude}"/*.tsv 2>/dev/null | awk -F'\t' '$3 != "" { print $5 + 0 "\t" $3 }')
+  declare -A root; while IFS=$'\t' read -r d r; do root[$d]=$r; done < "$cache/dirroot"
+  new=
+  while IFS=$'\t' read -r t d; do
+    [ -n "$d" ] && [ -z "${root[$d]+x}" ] && [ -d "$d" ] || continue
+    r=$(git -C "$d" rev-parse --show-toplevel 2>/dev/null) || r=$d; root[$d]=$r; new+="$d	$r"$'\n'
+  done <<<"$open"$'\n'"$snap"
+  printf '%s' "$new" >> "$cache/dirroot"
+  { while IFS=$'\t' read -r t d; do [ -n "${root[$d]}" ] && printf 'O%s\t%s\n' "$t" "${root[$d]}"; done <<<"$open"
+    while IFS=$'\t' read -r t d; do [ -n "${root[$d]}" ] && printf '%s\t%s\n' "$t" "${root[$d]}"; done <<<"$snap"
+    cat "$cache/roots"; } | awk -F'\t' -v OFS='\t' -v out="$cache/roots.new" '
+    { o = ($1 ~ /^O/); t = substr($1, o + 1) + 0; if (o) op[$2] = 1; if (!($2 in at) || t > at[$2]) at[$2] = t }
+    END { for (r in at) { if (system("test -d \"" r "\"")) continue; print at[r], r > out; print at[r], (r in op) ? 1 : 0, r } }' \
+    | sort -t$'\t' -k1,1nr | cut -f2-
+  mv -f "$cache/roots.new" "$cache/roots"
+  exit 0
 fi
 
 if [ "$1" = --last ]; then
@@ -59,7 +87,8 @@ models() {   # print "session:idx<TAB>model" for windows whose active pane runs 
     END { out() }'
 }
 
-export STATEF=$(mktemp) MODEF=$(mktemp) MODELF=$(mktemp) MCYCF=$(mktemp) FILTF=$(mktemp) UPDF=$(mktemp) CTXF=$(mktemp); trap 'rm -f "$STATEF" "$MODEF" "$MODELF" "$MCYCF" "$FILTF" "$UPDF" "$CTXF"' EXIT   # MODEF non-empty = after ctrl-b / in the sort menu (esc cancels it)
+export STATEF=$(mktemp) MODEF=$(mktemp) MODELF=$(mktemp) MCYCF=$(mktemp) FILTF=$(mktemp) UPDF=$(mktemp) CTXF=$(mktemp) PROJF=$(mktemp) ALTF=$(mktemp); trap 'rm -f "$STATEF" "$MODEF" "$MODELF" "$MCYCF" "$FILTF" "$UPDF" "$CTXF" "$PROJF" "$ALTF"' EXIT   # MODEF = b after ctrl-b, menu = sort menu, new = new-window page, empty = normal (esc cancels the others); PROJF = new page rows, ALTF non-empty = alt command
+"$self" --roots >/dev/null 2>&1 &   # remember open windows' project roots, so the new page still lists them after the window or session is gone
 export SORTF=${XDG_CACHE_HOME:-$HOME/.cache}/tmux-claude/sort   # sort key l|r|m|t, "-" appended when reversed; kept across opens
 sed -i 's/^c/t/' "$SORTF" 2>/dev/null   # context sort moved c -> t (c = compact)
 grep -qxE '[lrmt]-?' "$SORTF" 2>/dev/null || { mkdir -p "${SORTF%/*}"; echo l > "$SORTF"; }
@@ -72,9 +101,41 @@ export CUR=$cur SESSIONS=$(tmux list-sessions -F '#S' | tr '\n' ' ') COLS=$(tput
 sortname() { case $1 in r) echo recency;; m) echo model;; t) echo context;; *) echo 'last visit';; esac; }
 label() { local k; k=$(cat "$SORTF"); printf ' sort: %s %s ' "$(sortname "${k%-}")" "$([[ $k == *- ]] && echo '↑' || echo '↓')"; }
 sortset() { local k; k=$(cat "$SORTF"); if [ "${k%-}" = "$1" ]; then [[ $k == *- ]] && k=$1 || k=$1-; else k=$1; fi; echo "$k" > "$SORTF"; }   # same key again = reverse
-cancelkey() {   # esc / ctrl-g: leave the ctrl-b / sort-menu state if in it, else close the picker (unbound esc would do nothing)
-  local a=abort; [ -s "$MODEF" ] && { : > "$MODEF"; a="unbind(w,l,r,m,t,c,u)+change-preview($SELF --preview {1})+transform-preview-label(bash -c label)"; }
-  curl -s -m 1 -X POST "localhost:$PORT" -d "$a" >/dev/null 2>&1 &   # async: fzf is blocked in this execute-silent
+post() { curl -s -m 1 -X POST "localhost:$PORT" -d "$1" >/dev/null 2>&1 & }   # async: fzf is blocked in the execute-silent that calls this
+enterkey() { if [ "$(cat "$MODEF")" = new ]; then echo menu > "$MODEF"; post "$TOMENU"; else post accept; fi; }   # enter on the new-window page = esc: back to the menu
+cancelkey() {   # esc / ctrl-g: one level up: new-window page -> menu -> list (also from the ctrl-b state) -> close the picker (unbound esc would do nothing)
+  [ "$(cat "$MODEF")" = new ] && { echo menu > "$MODEF"; post "$TOMENU"; return; }
+  local a=abort; [ -s "$MODEF" ] && { : > "$MODEF"; a="unbind($KEYS)+change-preview($SELF --preview {1})+transform-preview-label(bash -c label)"; }
+  post "$a"
+}
+cmdname() { local c; if [ -s "$ALTF" ]; then c=$(tmux show -gqv @tmux_claude_cmd_alt); echo "${c:-claude --model fable}"; else c=$(tmux show -gqv @tmux_claude_cmd); echo "${c:-claude}"; fi; }
+newpage() {   # new-window page in the preview pane: one key per project root, in columns so it fits (the preview follows the bottom)
+  local n i=0 o r k rows cols w lines=()
+  printf '\033[1mnew window in\033[0m   runs \033[1;36m%s\033[0m   (\033[1;33mf\033[0m toggle %s, esc = back, dim = no window open there)\n' "$(cmdname)" "$([ -s "$ALTF" ] && echo default || echo alt)"
+  n=$(wc -l < "$PROJF"); [ "$n" -gt 0 ] || { printf '  \033[2mno project roots yet\033[0m\n'; return; }
+  rows=$(( ${FZF_PREVIEW_LINES:-12} - 1 )); [ $rows -lt 1 ] && rows=1
+  cols=$(( (n + rows - 1) / rows )); rows=$(( (n + cols - 1) / cols )); w=$(( ${FZF_PREVIEW_COLUMNS:-80} / cols - 1 ))
+  while IFS=$'\t' read -r o r; do
+    k=${PKEYS:i*2:1}; r=${r/#$HOME/\~}; [ ${#r} -gt $((w - 5)) ] && r=…${r: -$((w - 6))}
+    lines[i % rows]+=$(printf '  \033[1;33m%s\033[0m  %s%-*s\033[0m ' "$k" "$([ "$o" = 1 ] || printf '\033[2m')" $((w - 5)) "$r")
+    i=$((i + 1))
+  done < "$PROJF"
+  printf '%s\n' "${lines[@]}"
+}
+key() {   # every letter key while in a mode; $1 = key, $2 = highlighted window. Posts the follow-up actions back to fzf
+  local mode i r back="unbind($KEYS)+change-preview($SELF --preview {1})+transform-preview-label(bash -c label)"
+  mode=$(cat "$MODEF")
+  case $mode:$1 in
+    b:w) echo menu > "$MODEF"; post "$TOMENU";;
+    menu:[lrmt]) sortset "$1"; : > "$MODEF"; post "reload(bash -c 'list -')+$back";;
+    menu:c) setsid -f "$HERE/tmux-claude-compact" "$2" </dev/null >/dev/null 2>&1; post abort;;
+    menu:u) tmux send-keys -t "$2" -X cancel 2>/dev/null; tmux send-keys -t "$2" -l /usage; sleep 0.3; tmux send-keys -t "$2" Enter; post accept;;
+    menu:n) echo new > "$MODEF"; : > "$ALTF"; "$SELF" --roots | head -n $(( ${#PKEYS} / 2 )) > "$PROJF"
+            post "unbind($KEYS)+rebind(f,$(head -c $(( $(wc -l < "$PROJF") * 2 )) <<<"$PKEYS" | sed 's/ /,/g; s/,$//'))+change-preview(bash -c newpage)+change-preview-label( new window )";;
+    new:f) [ -s "$ALTF" ] && : > "$ALTF" || echo 1 > "$ALTF"; post refresh-preview;;
+    new:?) i=${PKEYS%%"$1"*}; i=$(( ${#i} / 2 + 1 )); r=$(sed -n "${i}p" "$PROJF" | cut -f2)
+           [ -n "$r" ] && { "$SELF" --newdir "$r" "$([ -s "$ALTF" ] && echo 1)" >/dev/null 2>&1; post abort; };;
+  esac
 }
 menu() {   # the sort menu + action column, shown in the preview pane; $1 = highlighted window
   local k c i
@@ -82,7 +143,7 @@ menu() {   # the sort menu + action column, shown in the preview pane; $1 = high
   printf '\033[1m%-18s\033[0m  \033[1maction on %s\033[0m   (sort again = reverse, esc / ctrl-g = close)\n\n' "sort by" "$1"
   for c in l r m t; do
     printf '  \033[1;33m%s\033[0m  %-11s %s  ' "$c" "$(sortname $c)" "$([ "${k%-}" = $c ] && { [[ $k == *- ]] && echo '↑' || echo '↓'; } || echo ' ')"
-    case $i in 0) printf '\033[1;33mc\033[0m  compact';; 1) printf '\033[2m   handoff msg, /compact,\033[0m';; 2) printf '\033[2m   resume msg (detached)\033[0m';; 3) printf '\033[1;33mu\033[0m  /usage (and go there)';; esac
+    case $i in 0) printf '\033[1;33mc\033[0m  compact \033[2m(handoff msg, /compact, resume msg)\033[0m';; 1) printf '\033[1;33mu\033[0m  /usage (and go there)';; 2) printf '\033[1;33mn\033[0m  new window in a project root';; esac
     printf '\n'; i=$((i + 1))
   done
   printf '\n  \033[2mlast visit = @visited, recency = last Claude message (user or reply),\n  model = fable opus sonnet haiku,\n  context = tokens in the window now (same as /context)\033[0m\n'
@@ -125,25 +186,22 @@ list() {   # $1 = filter: all|ask|busy|wait|idle|model|m:<model> (model = cycle 
       print k1, vis, act, win, row   # ties: last visited, then last output
     }' | sort -t"$(printf '\t')" -k1,1nr -k2,2nr -k3,3nr | cut -f4- | if [[ $k == *- ]]; then tac; else cat; fi
 }
-export -f list sortname label sortset menu cancelkey
+export -f list sortname label sortset menu cancelkey enterkey post cmdname newpage key
+export KEYS=a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t,u,v,w,x,y,z HERE=$here PKEYS="q w e r t y u i o p a s d g h j k l z x c v b n m "   # PKEYS: new-page keys in order (f = toggle), 2 chars each
+export TOMENU="unbind($KEYS)+rebind(l,r,m,t,c,u,n)+change-preview(bash -c 'menu \"\$1\"' _ {1})+change-preview-label( sort / action )"   # esc / enter on the new-window page
 rows=$(list all)
 n=$(awk -F'\t' -v c="$cur" '$1==c {print NR; exit}' <<<"$rows")
 start=(); pos=; [ "${n:-1}" -gt 1 ] && { start=(--sync); pos="pos($n)+"; }   # cursor on the current window
 export PORT=$((20000 + RANDOM % 20000)) SELF=$self; port=$PORT   # fzf --listen: esc/ctrl-g post actions back to fzf
+kb=(); for k in ${KEYS//,/ }; do kb+=(--bind "$k:execute-silent(bash -c 'key \"\$@\"' _ $k {1})"); done   # letters: unbound while typing, key() dispatches by mode
 sel=$(fzf <<<"$rows" --listen="$port" --ansi --color=gutter:-1 "${start[@]}" --delimiter='\t' --with-nth=2 --layout=reverse --no-sort --tiebreak=index --cycle \
-        --prompt='window> ' --header='alt-n ask  alt-b busy  alt-w wait  alt-i idle  alt-m model  alt-a all  ctrl-x kill  ctrl-n new  ctrl-b w sort/compact' \
+        --prompt='window> ' --header='alt-n ask  alt-b busy  alt-w wait  alt-i idle  alt-m model  alt-a all  ctrl-x kill  ctrl-n new  ctrl-b w sort/compact/new' \
         --preview "$self --preview {1}" --preview-window=down:33%:nowrap:follow --preview-label="$(label)" \
-        --bind "start:${pos}unbind(w,l,r,m,t,c,u)" \
-        --bind "ctrl-b:backward-char+rebind(w)+execute-silent(echo 1 > \"\$MODEF\")" \
-        --bind "w:unbind(w)+rebind(l,r,m,t,c,u)+change-preview(bash -c 'menu \"\$1\"' _ {1})+change-preview-label( sort / action )" \
-        --bind "change:unbind(w,l,r,m,t,c,u)+execute-silent(: > \"\$MODEF\")+change-preview($self --preview {1})+transform-preview-label(bash -c label)" \
-        --bind "esc:execute-silent(bash -c cancelkey)" --bind "ctrl-g:execute-silent(bash -c cancelkey)" \
-        --bind "l:execute-silent(bash -c 'sortset l'; : > \"\$MODEF\")+reload(bash -c 'list -')+unbind(l,r,m,t,c,u)+change-preview($self --preview {1})+transform-preview-label(bash -c label)" \
-        --bind "r:execute-silent(bash -c 'sortset r'; : > \"\$MODEF\")+reload(bash -c 'list -')+unbind(l,r,m,t,c,u)+change-preview($self --preview {1})+transform-preview-label(bash -c label)" \
-        --bind "m:execute-silent(bash -c 'sortset m'; : > \"\$MODEF\")+reload(bash -c 'list -')+unbind(l,r,m,t,c,u)+change-preview($self --preview {1})+transform-preview-label(bash -c label)" \
-        --bind "t:execute-silent(bash -c 'sortset t'; : > \"\$MODEF\")+reload(bash -c 'list -')+unbind(l,r,m,t,c,u)+change-preview($self --preview {1})+transform-preview-label(bash -c label)" \
-        --bind "u:execute-silent(tmux send-keys -t {1} -X cancel 2>/dev/null; tmux send-keys -t {1} -l /usage; sleep 0.3; tmux send-keys -t {1} Enter)+accept" \
+        --bind "start:${pos}unbind($KEYS)" \
+        --bind "ctrl-b:backward-char+rebind(w)+execute-silent(echo b > \"\$MODEF\")" \
+        --bind "change:unbind($KEYS)+execute-silent(: > \"\$MODEF\")+change-preview($self --preview {1})+transform-preview-label(bash -c label)" \
+        --bind "enter:execute-silent(bash -c enterkey)" --bind "esc:execute-silent(bash -c cancelkey)" --bind "ctrl-g:execute-silent(bash -c cancelkey)" \
+        "${kb[@]}" \
         --bind "ctrl-x:execute-silent(tmux kill-window -t {1})+reload(bash -c 'list all')" \
-        --bind "c:execute-silent(setsid -f $here/tmux-claude-compact {1} </dev/null >/dev/null 2>&1)+abort" \
         --bind "ctrl-n:execute-silent($self --new {1})+abort") || exit 0
 tmux switch-client "${C[@]}" -t "${sel%%	*}"

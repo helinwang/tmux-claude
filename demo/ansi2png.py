@@ -18,15 +18,16 @@ def c256(n):
     v = 8 + 10 * (n - 232); return '#%02x%02x%02x' % (v, v, v)
 
 def parse(line):
-    fg = bg = None; bold = rev = False; out = []
+    fg = bg = None; bold = rev = dim = False; out = []
     for tok in re.split(r'(\x1b\[[0-9;]*m)', line):
         if tok.startswith('\x1b['):
             p = [int(x or 0) for x in tok[2:-1].split(';')] or [0]; i = 0
             while i < len(p):
                 v = p[i]
-                if v == 0: fg = bg = None; bold = rev = False
+                if v == 0: fg = bg = None; bold = rev = dim = False
                 elif v == 1: bold = True
-                elif v == 22: bold = False
+                elif v == 2: dim = True
+                elif v == 22: bold = dim = False
                 elif v == 7: rev = True
                 elif v == 27: rev = False
                 elif v == 39: fg = None
@@ -46,6 +47,7 @@ def parse(line):
                 i += 1
         elif tok:
             f, b = (bg or BG, fg or FG) if rev else (fg or FG, bg)
+            if dim: f = '#%02x%02x%02x' % tuple((int(f[k:k + 2], 16) + int(BG[k:k + 2], 16)) // 2 for k in (1, 3, 5))   # faint = halfway to the background
             out.append((tok, f, b, bold))
     return out
 

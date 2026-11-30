@@ -8,8 +8,9 @@
 #   @tmux_claude_key_last  b    jump to previously visited window (across sessions)
 #   @tmux_claude_key_tree  W    native choose-tree without duplicated title
 #   @tmux_claude_rename    on   window name = Claude Code task title
-#   @tmux_claude_status    off  status bar = current window's context size + state counts (red needs you, yellow busy, cyan waiting on a background agent/shell); hides window list + session name
+#   @tmux_claude_status    off  status bar = current window's model + context size + state counts (red needs you, yellow busy, cyan waiting on a background agent/shell); hides window list + session name
 #   @tmux_claude_status_style  fg=colour232,bg=colour252  status-style set with @tmux_claude_status (none = leave yours)
+#   @tmux_claude_cmd       claude  command ctrl-n / the picker's new-window page (ctrl-b w n) runs; @tmux_claude_cmd_alt (claude --model fable) after f
 #   @tmux_claude_persist   off  snapshot named sessions; `tmux new -As NAME` after a reboot restores NAME (see README)
 dir=$(cd "$(dirname "$0")" && pwd)
 opt() { local v; v=$(tmux show -gqv "$1"); printf '%s' "${v:-$2}"; }

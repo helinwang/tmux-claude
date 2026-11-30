@@ -12,14 +12,14 @@ Everything except the busy/idle detection is plain tmux and works for any window
   Windows waiting on a question (`?`) come first, the rest by last visited; the current window is dimmed and starts under the cursor, so Enter alone just closes the picker. Filter with `alt-n` / `alt-b` / `alt-w` / `alt-i` / `alt-a`; `alt-m` cycles through the models in use (or just type `fable`),
   `ctrl-b w` opens a sort menu in the preview pane: `l` last visited (default), `r` recency (last message in the Claude session), `m` model (fable, opus, sonnet, haiku), `t` context size; picking the current sort again reverses it and the choice sticks across opens; `esc` (or `ctrl-g`, no tmux escape delay) cancels the menu,
   kill with `ctrl-x`, `ctrl-n` opens a new window in the highlighted window's directory and starts `claude`,
-  The menu's second column, `c` compact, runs handoff + compact on the highlighted window: types `write handoff before compact`, waits for the turn to end, types `/compact`, waits, then types `read handoff, we just did compact` (messages: `@tmux_claude_handoff_msg`, `@tmux_claude_resume_msg`; stops if a prompt needs you). `u` types `/usage` in the highlighted window and switches to it.
+  The menu's second column, `c` compact, runs handoff + compact on the highlighted window: types `write handoff before compact`, waits for the turn to end, types `/compact`, waits, then types `read handoff, we just did compact` (messages: `@tmux_claude_handoff_msg`, `@tmux_claude_resume_msg`; stops if a prompt needs you). `u` types `/usage` in the highlighted window and switches to it. `n` opens a new-window page: every project root (git toplevel, else the directory) of open windows, and of closed windows and sessions seen before (kept in `~/.cache/tmux-claude/roots`, plus persist snapshots), most recently visited first, keyed `q w e r t y …`; the key opens a window there and runs `@tmux_claude_cmd` (default `claude`), or `@tmux_claude_cmd_alt` (default `claude --model fable`) after `f` toggles it; `esc` or Enter goes back to the menu.
 - **`prefix g`** – grep the scrollback of *every* pane at once (think `multi-occur` / `counsel-rg`).
   Live results with context preview. Enter jumps to that window and scrolls to the line.
 - **`prefix b`** – back to the previously visited window, across sessions.
 - **Window names = Claude's task title.** Claude Code writes the task summary into the pane title;
   tmux-claude makes the window name follow it, so every native tmux picker shows
   "Fix flaky upload test" instead of `claude`.
-- **Optional status bar**: current window's context size, then
+- **Optional status bar**: current window's model and context size (`opus-5.5 ctx 80k`), then
   per-state counts: `●` busy (yellow), `◐` waiting on a background agent/shell/monitor (cyan), `○` idle,
   `⏸` restored and waiting for Enter, `?` needs you (red, rightmost).
 - **Optional persistence**: named sessions survive a reboot or a dead tmux server. `tmux new -As NAME`
@@ -27,9 +27,11 @@ Everything except the busy/idle detection is plain tmux and works for any window
 
 ![window picker](demo/picker.png)
 
+![new window in a project root](demo/new.png)
+
 ![grep all panes](demo/grep.png)
 
-Screenshots are generated from mock data by `demo/mock.sh` on a throwaway tmux server.
+Screenshots are generated from mock data by `demo/mock.sh` on a throwaway tmux server (fake transcripts, home and cache; nothing from yours).
 
 ## Requirements
 
@@ -78,6 +80,8 @@ Set before the `run-shell` / `@plugin` line.
 | `@tmux_claude_rename`   | `on`    | window name follows the pane title                                     |
 | `@tmux_claude_status`   | `off`   | rewrite `window-status-format` / `status-right` with states, counts, and the current window's context size; hides the window list and session name |
 | `@tmux_claude_status_style` | `fg=colour232,bg=colour252` | `status-style` applied with the status bar (high contrast on light or dark themes); `none` keeps yours |
+| `@tmux_claude_cmd`      | `claude` | command `ctrl-n` and the new-window page run (e.g. a shell alias) |
+| `@tmux_claude_cmd_alt`  | `claude --model fable` | command the new-window page runs after `f` |
 | `@tmux_claude_persist`  | `off`   | snapshot named sessions and restore them by name, see below              |
 
 Environment: `TMUX_CLAUDE_GREP_LINES` (default 5000) lines of scrollback per pane for `prefix g`.
